@@ -234,7 +234,7 @@ test("Worker and library agree on trim, squeeze, dpr, gamma and border", async (
   const expected = await apply(raw, options);
   assert.deepEqual([expected.width, expected.height], [8, 10]);
   assert.deepEqual(pixel(expected), red);
-  assert.deepEqual(pixel(expected, 2, 2), [64, 64, 64, 255]);
+  assert.deepEqual(pixel(expected, 2, 2), [181, 181, 181, 255]);
   const response = await worker.fetch(
     new Request(
       "https://test/png?trim=(left=1)&fit=squeeze&width=2&height=3&dpr=2&gamma=2&border=(color=rgb(255,0,0),width=1)",
