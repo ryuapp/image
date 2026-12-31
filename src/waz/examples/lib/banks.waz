@@ -1,0 +1,2 @@
+pub const left = @memory(1, 1);
+pub const right = @memory(1, 1);

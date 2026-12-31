@@ -1,0 +1,34 @@
+.{
+    .name = .waz,
+    .version = "0.0.1",
+    .fingerprint = 0x62c965038f2d9441,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .wasmtime_x86_64_windows = .{
+            .url = "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.0/wasmtime-v52.0.0-x86_64-windows-c-api.zip",
+            .hash = "N-V-__8AAHUTbwZOv9Tv2SRFycHk-8gQjnMQQH9BbxqPdNQq",
+            .lazy = true,
+        },
+        .wasmtime_x86_64_linux = .{
+            .url = "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.0/wasmtime-v52.0.0-x86_64-linux-c-api.tar.xz",
+            .hash = "N-V-__8AAEODRAa-hA572c_SyQVIg4O9J3N4qk100nqctrLA",
+            .lazy = true,
+        },
+        .wasmtime_aarch64_linux = .{
+            .url = "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.0/wasmtime-v52.0.0-aarch64-linux-c-api.tar.xz",
+            .hash = "N-V-__8AAP8tgwWm6M83wNAHJLv9Zaod-xCOLBShrqHRwzkf",
+            .lazy = true,
+        },
+        .wasmtime_aarch64_macos = .{
+            .url = "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.0/wasmtime-v52.0.0-aarch64-macos-c-api.tar.xz",
+            .hash = "N-V-__8AAJft1wPi1sz9oq0TT6_QV8DRymlVOePpJRdsg1Qy",
+            .lazy = true,
+        },
+        .binaryen = .{
+            .url = "https://github.com/WebAssembly/binaryen/archive/refs/tags/version_133.tar.gz",
+            .hash = "N-V-__8AADxbnQIRP_xUkCPX4QJAe4a8adD2U9zGwr84I5Fv",
+            .lazy = true,
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "runtime", "examples", "docs", "README.md" },
+}

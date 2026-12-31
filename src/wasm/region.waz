@@ -1,0 +1,70 @@
+const std = @import("std");
+const wat = std.wat;
+const core = @import("core");
+const pipeline = @import("pipeline");
+const webp = @import("webp");
+
+pub fn Pipeline(comptime prefix: []const u8, comptime roots: []const WatField) {
+    comptime {
+        fn localName(comptime prefix: []const u8, comptime id: []const u8): []const u8 {
+            std.debug.assert(std.mem.startsWith(id, "$"));
+            return "$" ++ prefix ++ "_" ++ id[1..];
+        }
+        const main = @field(core, prefix ++ ".memory");
+        const io = @field(core, prefix ++ ".ioMemory");
+        const reset = @field(core, prefix ++ ".reset");
+        std.debug.assert(main.kind() == "memory");
+        std.debug.assert(reset.kind() == "func");
+        const shared = .{ "$pool", "$__shadow", "$bandMemory", "$bandIO" };
+        // Cross-region transfers must keep both original memory bindings.
+        const graph = wat.reachable(roots, .{
+            wat.global(pipeline, "$flowTop"),
+            wat.global(pipeline, "$gridSizes"),
+            wat.global(pipeline, "$gridAlphaSizes"),
+            wat.global(pipeline, "$xlSections"),
+            wat.global(pipeline, "$stageRows"),
+            wat.func(pipeline, "$stageReserve"),
+            wat.func(pipeline, "$poolZero"),
+            wat.func(pipeline, "$requireSpan"),
+            wat.func(webp, "$borrowDecoderTile"),
+        });
+        for (graph) |source| {
+            const copy = source.clone();
+            if (source.name() != "") {
+                copy.rename(localName(prefix, source.name()));
+            }
+            if (std.mem.contains(roots, source)) {
+                if (source.exportName() != "") {
+                    copy.setExport(prefix ++ "." ++ source.exportName());
+                    if (copy.name() == "") {
+                        copy.rename("$api_" ++ copy.exportName());
+                    }
+                }
+            } else {
+                copy.setExport("");
+            }
+            for (copy.refs()) |ref| {
+                if (ref.kind() == "memory") {
+                    if (ref.name() == "$io") {
+                        std.debug.assert(io.kind() == "memory");
+                        ref.bind(io.name());
+                    } else {
+                        if (!std.mem.contains(shared, ref.name())) {
+                            ref.bind(main.name());
+                        }
+                    }
+                } else {
+                    if (std.mem.contains(graph, ref.target())) {
+                        ref.bind(localName(prefix, ref.name()));
+                    }
+                }
+            }
+            if (source.mutable()) {
+                if (source.name() != "$__reserved") {
+                    reset.append("(global.set " ++ copy.name() ++ " " ++ copy.initializer() ++ ")");
+                }
+            }
+            wat.add(source.owner(), copy);
+        }
+    }
+}

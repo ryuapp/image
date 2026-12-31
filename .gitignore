@@ -1,0 +1,6 @@
+node_modules/
+.cloudflare/
+dist/
+*.wasm
+waz-out/
+.vitest/

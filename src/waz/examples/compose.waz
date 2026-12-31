@@ -1,0 +1,22 @@
+const std = @import("std");
+const wat = std.wat;
+const math = @import("math");
+
+comptime {
+    fn redirect(field: WatField, from: []const u8, to: []const u8) {
+        for (field.refs()) |ref| {
+            if (ref.op() == "call") {
+                if (ref.name() == from) {
+                    ref.bind(to);
+                }
+            }
+        }
+    }
+    const original = wat.func(math, "$sum");
+    const copy = original.clone();
+    copy.rename("$sum2");
+    redirect(copy, "$one", "$two");
+    wat.insertAfter(original, copy);
+}
+
+export const run = math.run;

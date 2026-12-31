@@ -1,0 +1,44 @@
+{
+  "name": "@ryuapp/image",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An image processing library for isolate-based JavaScript runtimes",
+  "license": "MIT-0",
+  "files": [
+    "LICENSE",
+    "NOTICE.md",
+    "dist/package/index.js",
+    "dist/package/index.d.ts",
+    "dist/package/image.wasm"
+  ],
+  "type": "module",
+  "types": "./dist/package/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/package/index.d.ts",
+      "import": "./dist/package/index.js"
+    }
+  },
+  "publishConfig": {
+    "directory": "dist/package"
+  },
+  "scripts": {
+    "ci": "vp pack && vp check --deny-warnings && mise run test:waz && vp run test:wat && vp test run && vp run test:asan && vp run test:loops",
+    "prepack": "vp pack"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "catalog:",
+    "@cloudflare/vitest-plugin": "catalog:",
+    "@tanstack/oracles": "catalog:",
+    "@types/node": "catalog:",
+    "cf": "catalog:",
+    "dax": "catalog:",
+    "fast-check": "catalog:",
+    "miniflare": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:",
+    "workerd": "catalog:"
+  },
+  "packageManager": "pnpm@12.31.0"
+}

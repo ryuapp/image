@@ -1,0 +1,153 @@
+const std = @import("std");
+
+pub fn build(b: std.Build) {
+    const root = b.addRootModule("src/wasm/image.waz");
+    b.setOptimizeLevel(1);
+    b.setTestRoot("tests/wat/image.waz");
+    b.setInstrumentation("tests/wat/config.json");
+    b.setAlwaysInlineMaxSize(140);
+
+    const avif = b.addWatModule();
+    avif.addFile("src/wasm/modules/avif.wat");
+    avif.addFile("src/wasm/avif/encode.wat");
+    avif.addFile("src/wasm/avif/intra.wat");
+    avif.addFile("src/wasm/avif/square.wat");
+    avif.addFile("src/wasm/avif/grid.wat");
+    root.addImport("avif", avif);
+
+    const core = b.addWatModule();
+    core.addFile("src/wasm/modules/core.wat");
+    core.addFile("src/wasm/core.wat");
+    core.addFile("src/wasm/memory.wat");
+    core.addFile("src/wasm/math.wat");
+    core.addFile("src/wasm/io.wat");
+    core.addFile("src/wasm/work.wat");
+    core.addFile("src/wasm/band.wat");
+    root.addImport("core", core);
+
+    const crop = b.addWatModule();
+    crop.addFile("src/wasm/modules/crop.wat");
+    crop.addFile("src/wasm/crop/guide.wat");
+    crop.addFile("src/wasm/crop/model.wat");
+    crop.addFile("src/wasm/crop/face.wat");
+    const smartSize = crop.embed("$scWeights", "src/wasm/crop/weights.bin");
+    const faceSize = crop.embed("$faceWeights", "src/wasm/crop/face.bin");
+    // The last projection ends at its packed offset plus its byte length.
+    std.debug.assert(smartSize == 25760 + 68);
+    std.debug.assert(faceSize == 36096 + 660);
+    root.addImport("crop", crop);
+
+    const gif = b.addWatModule();
+    gif.addFile("src/wasm/modules/gif.wat");
+    gif.addFile("src/wasm/gif.wat");
+    gif.addFile("src/wasm/gif-input.wat");
+    gif.addFile("src/wasm/gif-writer.wat");
+    gif.addFile("src/wasm/gif-color.wat");
+    root.addImport("gif", gif);
+
+    const jpeg = b.addWatModule();
+    jpeg.addFile("src/wasm/modules/jpeg.wat");
+    jpeg.addFile("src/wasm/jpeg/scan.wat");
+    jpeg.addFile("src/wasm/jpeg/bands.wat");
+    jpeg.addFile("src/wasm/jpeg/guide.wat");
+    jpeg.addFile("src/wasm/jpeg/layout.wat");
+    jpeg.addFile("src/wasm/jpeg/tables.wat");
+    jpeg.addFile("src/wasm/jpeg/container.wat");
+    jpeg.addFile("src/wasm/jpeg/reader.wat");
+    jpeg.addFile("src/wasm/jpeg/output.wat");
+    jpeg.addFile("src/wasm/jpeg/sampling.wat");
+    jpeg.addFile("src/wasm/jpeg/idct.wat");
+    jpeg.addFile("src/wasm/jpeg/encode.wat");
+    root.addImport("jpeg", jpeg);
+
+    const jxl = b.addWatModule();
+    jxl.addFile("src/wasm/modules/jxl.wat");
+    jxl.addFile("src/wasm/jxl/encode.wat");
+    jxl.addFile("src/wasm/jxl/vardct.wat");
+    root.addImport("jxl", jxl);
+
+    const pipeline = b.addWatModule();
+    pipeline.addFile("src/wasm/modules/pipeline.wat");
+    pipeline.addFile("src/wasm/options.wat");
+    pipeline.addFile("src/wasm/layout.wat");
+    pipeline.addFile("src/wasm/pipeline.wat");
+    pipeline.addFile("src/wasm/canvas.wat");
+    pipeline.addFile("src/wasm/raster.wat");
+    pipeline.addFile("src/wasm/engine.wat");
+    pipeline.addFile("src/wasm/flow/transport.wat");
+    pipeline.addFile("src/wasm/flow/surface.wat");
+    pipeline.addFile("src/wasm/flow/pipeline.wat");
+    pipeline.addFile("src/wasm/flow/decode.wat");
+    pipeline.addFile("src/wasm/flow/render.wat");
+    pipeline.addFile("src/wasm/flow/bands.wat");
+    pipeline.addFile("src/wasm/flow/output.wat");
+    pipeline.addFile("src/wasm/flow/metadata.wat");
+    pipeline.addFile("src/wasm/flow/frames.wat");
+    pipeline.addFile("src/wasm/inspection.wat");
+    pipeline.addFile("src/wasm/decoder.wat");
+    pipeline.addFile("src/wasm/dispatch.wat");
+    pipeline.addFile("src/wasm/bands.wat");
+    pipeline.addFile("src/wasm/stages.wat");
+    pipeline.addFile("src/wasm/timeline.wat");
+    pipeline.addFile("src/wasm/writer.wat");
+    pipeline.addFile("src/wasm/animation.wat");
+    pipeline.addFile("src/wasm/thumbnail.wat");
+    pipeline.addFile("src/wasm/metadata.wat");
+    pipeline.addFile("src/wasm/image.wat");
+    root.addImport("pipeline", pipeline);
+
+    const png = b.addWatModule();
+    png.addFile("src/wasm/modules/png.wat");
+    png.addFile("src/wasm/png/rows.wat");
+    png.addFile("src/wasm/png/pack.wat");
+    png.addFile("src/wasm/png/auto.wat");
+    png.addFile("src/wasm/png/color.wat");
+    png.addFile("src/wasm/png/profile.wat");
+    png.addFile("src/wasm/png/deflate.wat");
+    png.addFile("src/wasm/png/inflate.wat");
+    png.addFile("src/wasm/png/stream.wat");
+    png.addFile("src/wasm/png/reader.wat");
+    png.addFile("src/wasm/png/push.wat");
+    png.addFile("src/wasm/png/container.wat");
+    root.addImport("png", png);
+
+    const transform = b.addWatModule();
+    transform.addFile("src/wasm/modules/transform.wat");
+    transform.addFile("src/wasm/icc.wat");
+    transform.addFile("src/wasm/clut.wat");
+    transform.addFile("src/wasm/transform.wat");
+    transform.addFile("src/wasm/lanczos.wat");
+    transform.addFile("src/wasm/effects.wat");
+    transform.addFile("src/wasm/saturation.wat");
+    transform.addFile("src/wasm/box.wat");
+    transform.addFile("src/wasm/color.wat");
+    root.addImport("transform", transform);
+
+    const webp = b.addWatModule();
+    webp.addFile("src/wasm/modules/webp.wat");
+    webp.addFile("src/wasm/vp8/writer.wat");
+    webp.addFile("src/wasm/vp8l/huffman-encode.wat");
+    webp.addFile("src/wasm/vp8l/encode.wat");
+    webp.addFile("src/wasm/vp8l/huffman-decode.wat");
+    webp.addFile("src/wasm/vp8l/image.wat");
+    webp.addFile("src/wasm/vp8l/transforms.wat");
+    webp.addFile("src/wasm/vp8l/decode.wat");
+    webp.addFile("src/wasm/vp8/tables.wat");
+    webp.addFile("src/wasm/vp8/entropy.wat");
+    webp.addFile("src/wasm/vp8/transform.wat");
+    webp.addFile("src/wasm/vp8/predict.wat");
+    webp.addFile("src/wasm/vp8/small.wat");
+    webp.addFile("src/wasm/vp8/header.wat");
+    webp.addFile("src/wasm/vp8/decode.wat");
+    webp.addFile("src/wasm/vp8/read.wat");
+    webp.addFile("src/wasm/vp8/partitions.wat");
+    webp.addFile("src/wasm/vp8/spatial.wat");
+    webp.addFile("src/wasm/vp8/filter.wat");
+    webp.addFile("src/wasm/vp8/alpha.wat");
+    webp.addFile("src/wasm/vp8/reader.wat");
+    webp.addFile("src/wasm/vp8/container.wat");
+    webp.addFile("src/wasm/vp8/frame.wat");
+    webp.addFile("src/wasm/vp8/encode.wat");
+    webp.addFile("src/wasm/vp8/stream.wat");
+    root.addImport("webp", webp);
+}

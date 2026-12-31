@@ -1,0 +1,18 @@
+const std = @import("std");
+
+pub fn Buffer(comptime mem: Memory, comptime offset: int) {
+    comptime {
+        std.debug.assert(offset < 65536);
+    }
+    pub fn put(value: i32) {
+        const p: *addrspace(mem) u8 = @ptrFromInt(offset);
+        p.* = value;
+    }
+    pub fn get(): i32 {
+        const p: *addrspace(mem) u8 = @ptrFromInt(offset);
+        return p.*;
+    }
+    pub fn read(p: *addrspace(mem) u8): i32 {
+        return p.*;
+    }
+}

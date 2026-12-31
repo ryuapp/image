@@ -1,0 +1,6 @@
+.zig-cache/
+zig-out/
+waz-out/
+.waz-*/
+*.wasm
+zig-pkg/

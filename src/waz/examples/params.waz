@@ -1,0 +1,12 @@
+const banks = @import("lib/banks.waz");
+const buffer = @import("lib/buffer.waz");
+const a = buffer.Buffer(banks.left, 0);
+const b = buffer.Buffer(banks.right, 0);
+const c = buffer.Buffer(banks.left, 1);
+
+export fn run(): i32 {
+    a.put(12);
+    b.put(14);
+    c.put(16);
+    return a.get() + b.get() + c.get();
+}

@@ -1,0 +1,15 @@
+export const input = @memory(1, 4);
+export const output = @memory(1, 4);
+
+export fn transfer(len: i32): void {
+    const src: []addrspace(input) u8 = input[0..65536];
+    const dst: []addrspace(output) u8 = output[0..65536];
+    var i = 0;
+    while (i < src.len) {
+        if (i >= len) {
+            break;
+        }
+        dst[i] = src[i];
+        i = i + 1;
+    }
+}

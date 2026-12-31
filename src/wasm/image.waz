@@ -1,0 +1,210 @@
+const std = @import("std");
+const wat = std.wat;
+const avif = @import("avif");
+const core = @import("core");
+const crop = @import("crop");
+const gif = @import("gif");
+const jpeg = @import("jpeg");
+const jxl = @import("jxl");
+const pipeline = @import("pipeline");
+const png = @import("png");
+const transform = @import("transform");
+const webp = @import("webp");
+const layout = @import("layout.waz");
+const region = @import("region.waz");
+
+comptime {
+    // Classify a live pool stripe in place with the same SIMD scan.
+    const channels = wat.func(png, "$pngChannels");
+    const pooled = channels.clone();
+    pooled.rename("$poolChannels");
+    pooled.setExport("");
+    for (pooled.refs()) |ref| {
+        if (ref.kind() == "memory") {
+            ref.bind("$pool");
+        }
+    }
+    wat.insertAfter(channels, pooled);
+    // At the first reduction level both rows share the main canvas.
+    // Higher levels keep the pending row in the I/O ring's spare page.
+    const level = wat.func(pipeline, "$halfLevel");
+    const first = level.clone();
+    first.rename("$halfRow");
+    for (first.refs()) |ref| {
+        if (ref.kind() == "memory") {
+            if (ref.name() == "$io") {
+                ref.bind("$main");
+            }
+        }
+        if (ref.op() == "call") {
+            if (ref.name() == "$ioLimit") {
+                ref.bind("$mainLimit");
+            }
+        }
+    }
+    wat.insertAfter(level, first);
+    // Sampling and encoding share the context walk.
+    const send = wat.func(jxl, "$varSend");
+    const sample = send.clone();
+    sample.rename("$varSample");
+    var changes = 0;
+    for (sample.refs()) |ref| {
+        if (ref.op() == "call") {
+            if (ref.name() == "$varStep") {
+                ref.bind("$varObserve");
+                changes = changes + 1;
+            }
+        }
+    }
+    std.debug.assert(changes > 0);
+    wat.insertAfter(send, sample);
+    // The test harness instruments the shared graph before we copy it.
+    wat.instrument();
+}
+
+const work = region.Pipeline("work", .{
+    wat.global(core, "$codecStorage"),
+    pipeline.pixelBytes,
+    pipeline.stageBegin,
+    pipeline.stagePlan,
+    pipeline.stageFinish,
+    pipeline.pipeOverlay,
+    pipeline.transformSetup,
+    core.input,
+    core.prepare,
+    pipeline.rasterClass,
+    pipeline.rowOpen,
+    pipeline.rowPush,
+    pipeline.rowSample,
+    pipeline.rowTurn,
+    pipeline.haloPull,
+    pipeline.turnNext,
+    pipeline.turnApply,
+    pipeline.paintOpen,
+    pipeline.paintLoad,
+    pipeline.paintStore,
+    pipeline.drawOpen,
+    pipeline.drawSpan,
+    pipeline.rotateOpen,
+    pipeline.rotateSpan,
+    pipeline.maskOpen,
+    pipeline.stripMask,
+    png.colorSlot,
+    png.colorPlan,
+    png.colorRun,
+    wat.global(png, "$iccName"),
+    png.iccOffsets,
+    png.profileStart,
+    png.profileRequest,
+    png.profilePart,
+    png.profileOffset,
+    png.colorNeeded,
+    png.inflateOpen,
+    png.inflateTransfer,
+});
+
+const band = region.Pipeline("band", .{
+    wat.global(core, "$codecStorage"),
+    wat.global(webp, "$codeLengthOrder"),
+    wat.func(png, "$pngChannels"),
+    wat.func(jxl, "$jxlOpen"),
+    wat.func(jxl, "$jxlSection"),
+    wat.func(jxl, "$jxlDirectory"),
+    wat.func(pipeline, "$stripCell"),
+    wat.func(pipeline, "$stripAvif"),
+    wat.func(pipeline, "$stripBegin"),
+    wat.func(pipeline, "$stripWebp"),
+    core.input,
+    core.prepare,
+    pipeline.sinkOpen,
+    pipeline.sinkProfile,
+    pipeline.sinkFinish,
+    pipeline.sinkNext,
+    pipeline.stripNext,
+    pipeline.stripPush,
+    pipeline.stripDone,
+    pipeline.stripMaskSize,
+    webp.carryOpen,
+    webp.carrySpan,
+    webp.carryApply,
+    webp.carryIndex,
+    pipeline.writePtr,
+    core.outHost,
+    core.outNext,
+    pipeline.writerPull,
+    pipeline.solidSpan,
+    pipeline.needsOrientation,
+});
+
+comptime {
+    // These entry points are only public on their assigned memory.
+    const moved = .{
+        pipeline.stageBegin,
+        pipeline.stagePlan,
+        pipeline.stageFinish,
+        pipeline.pipeOverlay,
+        pipeline.rowOpen,
+        pipeline.rowPush,
+        pipeline.rowSample,
+        pipeline.rowTurn,
+        pipeline.haloPull,
+        pipeline.turnNext,
+        pipeline.turnApply,
+        pipeline.maskOpen,
+        pipeline.stripMask,
+        pipeline.sinkOpen,
+        pipeline.sinkProfile,
+        pipeline.sinkFinish,
+        pipeline.sinkNext,
+        pipeline.stripNext,
+        pipeline.stripPush,
+        pipeline.stripDone,
+        pipeline.stripMaskSize,
+        webp.carryOpen,
+        webp.carrySpan,
+        webp.carryApply,
+        webp.carryIndex,
+    };
+    for (.{ avif, core, crop, gif, jpeg, jxl, pipeline, png, transform, webp }) |mod| {
+        for (wat.fields(mod)) |field| {
+            if (std.mem.contains(moved, field)) {
+                field.setExport("");
+            }
+            if (field.kind() != "memory") {
+                if (field.name() == "") {
+                    if (field.exportName() != "") {
+                        field.rename("$api_" ++ field.exportName());
+                    }
+                }
+            }
+        }
+    }
+}
+
+export const memory = core.memory;
+export const inputLimit = core.inputLimit;
+export const transport = core.transport;
+export const channel = core.channel;
+export const colorStart = pipeline.colorStart;
+export const colorChar = pipeline.colorChar;
+export const colorNumber = pipeline.colorNumber;
+export const colorEnd = pipeline.colorEnd;
+export const edgeLength = pipeline.edgeLength;
+export const edgeChar = pipeline.edgeChar;
+export const edgeValue = pipeline.edgeValue;
+export const edgeDimension = pipeline.edgeDimension;
+export const anchor = pipeline.anchor;
+export const rasterClass = pipeline.rasterClass;
+export const engineState = pipeline.engineState;
+export const defaultQuality = pipeline.defaultQuality;
+export const streamStep = pipeline.streamStep;
+export const streamError = pipeline.streamError;
+export const streamOpen = pipeline.streamOpen;
+export const streamClose = pipeline.streamClose;
+export const streamSpan = pipeline.streamSpan;
+export const streamIndex = pipeline.streamIndex;
+export const streamSupply = pipeline.streamSupply;
+export const streamAccept = pipeline.streamAccept;
+export const streamInfo = pipeline.streamInfo;
+export const streamClaim = pipeline.streamClaim;
+export const streamRecover = pipeline.streamRecover;

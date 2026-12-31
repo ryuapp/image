@@ -1,0 +1,6 @@
+const counter = @import("lib/counter.waz");
+const state = @import("lib/state.waz");
+
+export fn run(): i32 {
+    return counter.next() * 10 + state.increment();
+}

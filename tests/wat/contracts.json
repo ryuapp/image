@@ -1,0 +1,6 @@
+[
+  { "function": "$mmFits", "ensures": { "max": 1 } },
+  { "function": "$mmPages", "ensures": { "max": 65535 } },
+  { "function": "$ioEnsure", "requires": [{ "param": 0, "min": 1, "max": 2 }] },
+  { "function": "$inEnsure", "pages": [{ "memory": 1, "min": 1 }] }
+]

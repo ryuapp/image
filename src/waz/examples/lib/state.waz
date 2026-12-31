@@ -1,0 +1,15 @@
+pub const bytes = @memory(1, 1);
+
+fn step(): i32 {
+    return 1;
+}
+
+pub fn increment(): i32 {
+    const p: *u8 = @ptrFromInt(0);
+    p.* = p.* + step();
+    return p.*;
+}
+
+pub fn read(p: *u8): i32 {
+    return p.*;
+}

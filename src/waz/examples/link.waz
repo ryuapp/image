@@ -1,0 +1,3 @@
+const consumer = @import("consumer.wat");
+const provider = @import("provider.wat");
+export const run = consumer.answer;

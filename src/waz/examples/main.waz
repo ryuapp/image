@@ -1,0 +1,37 @@
+const std = @import("std");
+const testing = std.testing;
+const math = @import("./math.wat");
+const other = @import("./other.wat");
+
+fn plusOne(x: i32): i32 {
+    return wat { (i32.add (local.get $x) (i32.const 1)) };
+}
+
+export fn answer(x: i32): i32 {
+    const n = plusOne(x);
+    return math.twice(n);
+}
+
+export fn sum(limit: i32): i32 {
+    var i = 0;
+    var acc = 0;
+    while (i < limit) {
+        i = i + 1;
+        if (i == 2) {
+            continue;
+        }
+        if (i > 5) {
+            break;
+        }
+        if (i < 4) {
+            acc = acc + math.twice(i);
+        } else {
+            acc = acc + other.twice(i);
+        }
+    }
+    return acc;
+}
+
+test "call an imported WAT function" {
+    testing.expectEqual(42, answer(20));
+}

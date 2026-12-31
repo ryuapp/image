@@ -1,0 +1,26 @@
+[tools]
+zig = "0.17.1"
+
+[tasks."test:waz"]
+dir = "src/waz"
+run = "zig build test -Doptimize=ReleaseSafe"
+
+[tasks."prove:resize"]
+description = "Check Waz resampling proofs with Z3"
+dir = "src/waz"
+run = "zig build prove-resize -Doptimize=ReleaseSafe --summary all"
+
+[tasks."prove:image"]
+description = "Check image arithmetic including the resize proofs with Z3"
+dir = "src/waz"
+run = "zig build prove-image -Doptimize=ReleaseSafe --summary all"
+
+[tasks.build]
+description = "Build Waz and compile waz-out/image.wasm"
+env._.path = "src/waz/zig-out/bin"
+run = ["cd src/waz && zig build -Doptimize=ReleaseFast", "waz build"]
+
+[tasks."build:release"]
+description = "Build Waz with Binaryen and optimize waz-out/image.wasm"
+env._.path = "src/waz/zig-out/bin"
+run = ["cd src/waz && zig build -Doptimize=ReleaseFast -Dwith-binaryen=true", "waz build -O3"]

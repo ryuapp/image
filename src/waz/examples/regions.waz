@@ -1,0 +1,11 @@
+const left = @import("./left.wat");
+const right = @import("./right.wat");
+const alias = @import("./left.wat");
+
+export fn run(): i32 {
+    const a: *addrspace(left.bytes) u8 = @ptrFromInt(0);
+    const b: *addrspace(right.bytes) u8 = @ptrFromInt(0);
+    const same: *addrspace(alias.bytes) u8 = a;
+    same.* = a.* + 1;
+    return left.read() * 1000 + right.read() * 100 + a.* * 10 + b.*;
+}

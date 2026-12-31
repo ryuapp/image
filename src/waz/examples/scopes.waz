@@ -1,0 +1,31 @@
+const std = @import("std");
+const wat = std.wat;
+const scoped = @import("lib/scoped.waz");
+const left = @import("leftMath");
+const right = @import("rightMath");
+const leftApi = scoped.Math(left, "sum");
+const rightApi = scoped.Math(right, "sum");
+
+comptime {
+    const first = wat.func(left, "$one");
+    const second = wat.func(right, "$one");
+    std.debug.assert(first != second);
+    std.debug.assert(wat.func("$one") == null);
+    std.debug.assert(wat.fields(left).len == 3);
+    std.debug.assert(wat.fields().len == 0);
+    std.debug.assert(@field(left, "sum") == left.sum);
+    std.debug.assert(std.mem.contains(wat.reachable(.{ left.sum }, .{}), first));
+    std.debug.assert(!std.mem.contains(wat.reachable(.{ left.sum }, .{}), second));
+    for (left.sum.refs()) |ref| {
+        std.debug.assert(ref.target() == first);
+        ref.bind("$two");
+        std.debug.assert(ref.target() == wat.func(left, "$two"));
+    }
+    for (right.sum.refs()) |ref| {
+        std.debug.assert(ref.target() == second);
+    }
+}
+
+export fn run(): i32 {
+    return left.sum() * 100 + right.sum();
+}

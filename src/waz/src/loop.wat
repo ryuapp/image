@@ -1,0 +1,6 @@
+(global $__limit (export "__limit") (mut i32) (i32.const 16777216))
+(func $__tick (param $id i32) (param $n i32) (result i32)
+  (local.set $n (i32.add (local.get $n) (i32.const 1)))
+  (if (i32.gt_u (local.get $n) (global.get $__limit))
+    (then (call $__stop (local.get $id) (local.get $n)) unreachable))
+  (local.get $n))

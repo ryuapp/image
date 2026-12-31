@@ -1,0 +1,7 @@
+const std = @import("std");
+
+pub fn Math(comptime scope: Namespace, comptime label: []const u8) {
+    comptime {
+        std.wat.func(scope, "$sum").setExport(label);
+    }
+}

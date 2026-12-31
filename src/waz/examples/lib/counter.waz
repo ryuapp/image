@@ -1,0 +1,2 @@
+const state = @import("state.waz");
+pub const next = state.increment;

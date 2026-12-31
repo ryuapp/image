@@ -1,0 +1,188 @@
+{
+  "unit": "unit.wat",
+  "loop": "loops.wat",
+  "address": "asan-fixtures.wat",
+  "runtime": "address.wat",
+  "buffers": [
+    {
+      "name": "$probeBuffer",
+      "start": "(local.get $p)",
+      "length": "(local.get $bytes)"
+    },
+    {
+      "name": "$pngChannels",
+      "start": "(local.get $p)",
+      "length": "(local.get $bytes)"
+    },
+    {
+      "name": "$pngPalette",
+      "start": "(local.get $base)",
+      "length": "(local.get $bytes)"
+    },
+    {
+      "name": "$pngGrayDepth",
+      "start": "(local.get $p)",
+      "length": "(i32.and (i32.add (local.get $bytes) (i32.const 15)) (i32.const -16))"
+    },
+    {
+      "name": "$jpegIDCT",
+      "start": "(local.get $p)",
+      "length": "(i32.shl (local.get $blocks) (i32.const 7))"
+    },
+    {
+      "name": "$cmyk",
+      "start": "(global.get $input)",
+      "length": "(local.get $bytes)"
+    },
+    {
+      "name": "$saturate",
+      "start": "(global.get $input)",
+      "length": "(i32.shl (local.get $count) (i32.const 2))"
+    },
+    {
+      "name": "$colorMatrix",
+      "start": "(global.get $input)",
+      "length": "(i32.shl (local.get $count) (i32.const 2))"
+    },
+    {
+      "name": "$applyGamma",
+      "start": "(global.get $input)",
+      "length": "(i32.shl (local.get $count) (i32.const 2))"
+    },
+    {
+      "name": "$gifPalette",
+      "start": "(global.get $input)",
+      "length": "(i32.shl (local.get $n) (i32.const 2))"
+    },
+    {
+      "name": "$gifTransparent",
+      "start": "(i32.const 163840)",
+      "length": "(local.get $n)"
+    },
+    {
+      "name": "$vpCarry",
+      "start": "(i32.const 3680)",
+      "length": "(local.get $n)"
+    }
+  ],
+  "entry": [
+    {
+      "name": "$avifItem",
+      "wat": "(call $__claim (i32.add (global.get $avifOut) (i32.const 32)))"
+    },
+    {
+      "name": "$avifWord",
+      "wat": "(call $__claim (i32.add (global.get $avifOut) (i32.const 4)))"
+    },
+    {
+      "name": "$avifEmit",
+      "wat": "(call $__claim (i32.add (global.get $avifOut) (i32.const 1)))"
+    },
+    {
+      "name": "$decodeVP8LAt",
+      "wat": "(global.set $__arenaPeak (i32.const 0))"
+    }
+  ],
+  "exit": [
+    {
+      "name": "$alloc",
+      "wat": "(if (i32.gt_u (global.get $arena) (global.get $__arenaPeak)) (then (global.set $__arenaPeak (global.get $arena))))"
+    },
+    {
+      "name": "$reserve",
+      "wat": "(call $__claim (local.get $end))"
+    }
+  ],
+  "peaks": [
+    {
+      "path": "vp8l/",
+      "exclude": "/encode.wat",
+      "global": "$__arenaPeak"
+    },
+    {
+      "path": "asan-fixtures.wat",
+      "global": "$__arenaPeak"
+    }
+  ],
+  "limits": [
+    {
+      "memory": "$pool",
+      "global": "$flowTop"
+    },
+    {
+      "memory": "$workMemory",
+      "global": "$work___reserved"
+    },
+    {
+      "memory": "$bandMemory",
+      "global": "$band___reserved"
+    }
+  ],
+  "ranges": [
+    {
+      "memory": "$io",
+      "names": ["flowApng"],
+      "start": 90368,
+      "length": 32268
+    },
+    {
+      "memory": "$io",
+      "names": ["tlRecord", "tlCursor", "riffFirst"],
+      "start": 122880,
+      "length": 8192
+    },
+    {
+      "memory": "$io",
+      "names": ["jpegSnapshot", "jpegDrain"],
+      "start": 90240,
+      "length": 128
+    },
+    {
+      "memory": "$io",
+      "names": [],
+      "start": 65664,
+      "length": 24576,
+      "path": "/jpeg/bands.wat"
+    },
+    {
+      "memory": "$io",
+      "names": [],
+      "start": 65664,
+      "length": 65408,
+      "path": "/thumbnail.wat"
+    },
+    {
+      "memory": "$io",
+      "names": ["apBlock"],
+      "start": 90368,
+      "length": 32268,
+      "write": true
+    },
+    {
+      "memory": "$io",
+      "names": ["stripAvif", "stripGrid"],
+      "start": 59392,
+      "length": 2048,
+      "address": 59392
+    },
+    {
+      "memory": "$io",
+      "names": ["stripAvif", "stripGrid"],
+      "start": 57344,
+      "length": 2048
+    },
+    {
+      "memory": "$io",
+      "names": [],
+      "start": 128,
+      "length": 65536,
+      "bulk": true
+    },
+    {
+      "memory": "$io",
+      "names": [],
+      "start": 0,
+      "length": 128
+    }
+  ]
+}

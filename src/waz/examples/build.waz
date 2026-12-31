@@ -1,0 +1,15 @@
+const std = @import("std");
+
+pub fn build(b: std.Build) {
+    const root = b.addRootModule("compose.waz");
+    const math = b.addWatModule();
+    math.addFile("math-fields.wat");
+    math.addFile("entry-fields.wat");
+    root.addImport("math", math);
+
+    for (.{ "leftMath", "rightMath" }) |name| {
+        const instance = b.addWatModule();
+        instance.addFile("math-fields.wat");
+        root.addImport(name, instance);
+    }
+}
