@@ -96,6 +96,13 @@
         (call $maxU (i32.const 6) (i32.div_u (global.get $jbWindowRows) (local.get $lines)))))))
     (local.set $cap (i32.add (local.get $batch) (global.get $jbOverlap)))
     (local.set $raster (i32.add (global.get $input) (i32.const 65536)))
+    ;; A guide installed before binding at full resolution only needs the
+    ;; jCacheOpen scratch space (256 sets and one packed pixel rectangle).
+    (global.set $jbGuideOnly (i32.and (i32.ne (global.get $cropGuide) (i32.const 0)) (i32.eqz (local.get $shift))))
+    (if (global.get $jbGuideOnly) (then
+      (local.set $start (i32.add (local.get $raster) (i32.const 135280)))
+      (return (local.get $batch) (local.get $lines) (local.get $raster) (local.get $start)
+        (call $jpegBandPlanes (local.get $start) (local.get $cap)))))
     (local.set $span (i32.mul (local.get $lines) (local.get $cap)))
     ;; Multi-window input must be able to supply a whole VP8 strip plus halo.
     (if (global.get $jbTiles) (then

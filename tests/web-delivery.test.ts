@@ -655,7 +655,33 @@ test("banded JPEG face zoom matches a full canvas before and after inspection", 
   assert.strictEqual(await compare(scene, 1, false), options.width);
 });
 
-test("portrait JPEG face misses preserve the vertical auto window at both scales", async () => {
+test("full-resolution JPEG face crops use the same detector samples as the canvas", async () => {
+  using images = new Image();
+  // Each guide sample lands in the middle of a solid block of the portrait.
+  const portrait = new Uint32Array(portraitPixels(false, 12).buffer);
+  const size = 48 * 48;
+  const data = new Uint8Array(size * size * 4);
+  const pixels = new Uint32Array(data.buffer);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < 48; x++) {
+      const start = y * size + x * 48;
+      pixels.fill(portrait[Math.floor(y / 48) * 48 + x], start, start + 48);
+    }
+  }
+  const input = fixture({ width: size, height: size, data }, { format: "jpeg" });
+  const crop = async (gravity: "auto" | "face", resident: boolean) => {
+    const pipe = images.input(byteStream(input));
+    const body = await (resident ? pipe.transform({}) : pipe)
+      .transform({ width: 640, height: 1536, fit: "crop", gravity })
+      .output({ format: "png" });
+    return new Response(body).bytes();
+  };
+  const expected = await crop("face", true);
+  assert.notDeepEqual(expected, await crop("auto", true));
+  assert.deepEqual(await crop("face", false), expected);
+});
+
+test("portrait JPEG face misses preserve the vertical auto window with and without zoom", async () => {
   using images = new Image();
   const width = 1821;
   const height = 2305;
@@ -665,13 +691,17 @@ test("portrait JPEG face misses preserve the vertical auto window at both scales
   );
   // The smaller scaled image fits alongside the face guide. The larger
   // one needs a replay that samples only the selected window.
-  for (const target of [641, 1301]) {
+  for (const [target, zoom] of [
+    [641, 0.35],
+    [1301, 0.35],
+    [1301, 0],
+  ]) {
     const options = {
       width: target,
       height: 281,
       fit: "cover",
       gravity: "face",
-      zoom: 0.35,
+      zoom,
     } as const;
     const crop = async (resident: boolean) => {
       const pipe = images.input(byteStream(input));

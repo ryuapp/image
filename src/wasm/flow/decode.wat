@@ -14,16 +14,14 @@
   (global $flowSkip (mut i32) (i32.const 0))
   (global $flowExifSize (mut i32) (i32.const 0))
 
-  ;; A large face zoom needs full-resolution samples, but only inside the
-  ;; final window. Pass 1 retains compressed input and samples the detector
-  ;; grid. Pass 2 replays the JPEG and keeps just the intersecting pixels.
-  ;; On a miss, use the reduced canvas if available, otherwise replay
-  ;; with the automatic crop in pass 3.
+  ;; Pass 1 retains compressed input and samples the detector grid. A face
+  ;; zoom replays just the intersecting pixels in pass 2. Large smart crops
+  ;; and face misses can instead resample the selected window in pass 3.
   (global $zoomPass (mut i32) (i32.const 0))
   (global $zoomPreview (mut i32) (i32.const 0))
   (global $jpegUnread (mut i32) (i32.const 0))
   (global $jpegReplayToken (mut i32) (i32.const 0))
-
+  (global $cropReplay (mut i32) (i32.const 0))
   ;; Large VP8L output needs its byte count before the RIFF header.
   ;; Pass 1 measures it, pass 2 streams the partitions from the saved JPEG.
   (global $losslessPass (mut i32) (i32.const 0))
@@ -35,11 +33,22 @@
     (i32.and (i32.eq (global.get $zoomPass) (i32.const 3)) (i32.eq (global.get $flowRows) (i32.const 2))))
 
   (func $zoomOpen (param $p i32)
-    (if (i32.ne (i32.load8_u $pool offset=11 (local.get $p)) (i32.const 2)) (then (return)))
-    (if (f64.le (f64.load $pool offset=72 (local.get $p)) (f64.const 0)) (then (return)))
+    (local $gravity i32)
+    (local.set $gravity (i32.load8_u $pool offset=11 (local.get $p)))
+    (if (i32.eqz (local.get $gravity)) (then (return)))
     ;; Trim, rotation and flip precede face detection on the ordinary path.
     (if (i32.or (i32.load16_u $pool offset=8 (local.get $p))
         (i32.load8_u $pool offset=13 (local.get $p))) (then (return)))
+    (global.set $cropReplay (i32.const 0))
+    (if (f64.eq (f64.load $pool offset=72 (local.get $p)) (f64.const 0))
+      (then
+        (if (i32.eqz (global.get $flowReduce)) (then (return)))
+        (if (i32.or (i32.eqz (i32.load16_u $pool offset=4 (local.get $p)))
+              (i32.eqz (i32.load16_u $pool offset=6 (local.get $p)))) (then (return)))
+        (if (i32.gt_u (i32.sub (i32.load8_u $pool offset=10 (local.get $p)) (i32.const 3)) (i32.const 1))
+          (then (return)))
+        (global.set $cropReplay (local.get $gravity)))
+      (else (if (i32.ne (local.get $gravity) (i32.const 2)) (then (return)))))
     (global.set $zoomPreview (i32.const 0))
     (global.set $zoomPass (i32.const 1)))
 
@@ -71,22 +80,44 @@
       (i32.add (global.get $flowData) (i32.mul (i32.sub (local.get $y) (global.get $boxY)) (local.get $stride)))
       (local.get $stride) (i32.const 1) (i32.const 0)))
 
+  (func $zoomPlan (param $p i32) (result i32 i32 i32 i32 i32 i32)
+    (local $fit i32) (local $sw i32) (local $sh i32) (local $ow i32) (local $oh i32)
+    (local $ox i32) (local $oy i32)
+    (block $skip
+      (local.set $fit (i32.load8_u $pool offset=10 (local.get $p)))
+      (br_if $skip (i32.gt_u (i32.sub (local.get $fit) (i32.const 3)) (i32.const 1)))
+      (call $pipeFit (global.get $flowW) (global.get $flowH)
+        (i32.load16_u $pool offset=4 (local.get $p)) (i32.load16_u $pool offset=6 (local.get $p))
+        (local.get $fit) (f64.load $pool offset=48 (local.get $p)) (f64.load $pool offset=56 (local.get $p)))
+      (local.set $oy) (local.set $ox) (local.set $oh) (local.set $ow) (local.set $sh) (local.set $sw)
+      (br_if $skip (i32.or (i32.gt_u (local.get $sw) (global.get $flowW)) (i32.gt_u (local.get $sh) (global.get $flowH))))
+      (if (global.get $cropReplay)
+        (then
+          ;; Without a crop there is no window to choose in a first pass.
+          (br_if $skip (i32.and (i32.eq (local.get $sw) (local.get $ow))
+            (i32.eq (local.get $sh) (local.get $oh)))))
+        (else (br_if $skip (call $largeRaster (local.get $ow) (local.get $oh)))))
+      (br_if $skip (i32.eqz (call $stripHeight (global.get $flowW) (global.get $flowH) (local.get $sh))))
+      (return (local.get $sw) (local.get $sh) (local.get $ow) (local.get $oh) (local.get $ox) (local.get $oy)))
+    (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+
+  ;; The resident large-raster path samples a 48x48 grid before area
+  ;; filtering. Reduced IDCT and smaller canvases use different filters.
+  (func $cropReplayFits (param $shift i32) (result i32)
+    (if (local.get $shift) (then (return (i32.const 0))))
+    (if (i32.ne (call $rasterClass (global.get $flowW) (global.get $flowH)) (i32.const 1))
+      (then (return (i32.const 0))))
+    (call $zoomPlan (global.get $flowTarget)) drop drop drop drop drop)
+
   ;; Both plans use the full-resolution area filter. The first pass can
   ;; resize before the 48x48 guide chooses an integer window. A replay
   ;; knows that window and only needs to produce the requested pixels.
-  (func $zoomAutoOpen (param $p i32) (param $guide i32)
-    (local $fit i32) (local $sw i32) (local $sh i32) (local $ow i32) (local $oh i32)
+  (func $zoomAutoOpen (param $p i32) (param $guide i32) (param $capacity i32)
+    (local $sw i32) (local $sh i32) (local $ow i32) (local $oh i32)
     (local $ox i32) (local $oy i32)
-    (local.set $fit (i32.load8_u $pool offset=10 (local.get $p)))
-    (if (i32.gt_u (i32.sub (local.get $fit) (i32.const 3)) (i32.const 1)) (then (return)))
-    (call $pipeFit (global.get $flowW) (global.get $flowH)
-      (i32.load16_u $pool offset=4 (local.get $p)) (i32.load16_u $pool offset=6 (local.get $p))
-      (local.get $fit) (f64.load $pool offset=48 (local.get $p)) (f64.load $pool offset=56 (local.get $p)))
+    (call $zoomPlan (local.get $p))
     (local.set $oy) (local.set $ox) (local.set $oh) (local.set $ow) (local.set $sh) (local.set $sw)
-    (if (i32.or (i32.gt_u (local.get $sw) (global.get $flowW)) (i32.gt_u (local.get $sh) (global.get $flowH)))
-      (then (return)))
-    (if (call $largeRaster (local.get $ow) (local.get $oh)) (then (return)))
-    (if (i32.eqz (call $stripHeight (global.get $flowW) (global.get $flowH) (local.get $sh))) (then (return)))
+    (if (i32.eqz (local.get $sw)) (then (return)))
     (if (i32.eq (global.get $zoomPass) (i32.const 1)) (then
       ;; Limit speculative storage to the space saved by the detector.
       ;; A profile must be applied to the source before any filtering.
@@ -101,7 +132,12 @@
       (call $openPreview (local.get $sw) (local.get $sh))
       (global.set $zoomPreview (global.get $flowData))
       (return)))
-    (global.set $scFace (i32.const 0))
+    ;; The large raster's sampleOpen path runs both models on the same
+    ;; 48x48 grid. Keep that input for face detection as well as fallback.
+    (global.set $scFace (i32.eq (global.get $cropReplay) (i32.const 2)))
+    (if (global.get $scFace) (then
+      (call $prepare (i32.const 9216))
+      (memory.copy 0 $pool (call $fromPool (global.get $input) (global.get $cropGuide) (i32.const 9216) (call $mainLimit)))))
     (call $cropOffsets (i32.const 48) (i32.const 48) (local.get $sw) (local.get $sh)
       (local.get $ow) (local.get $oh) (local.get $ox) (local.get $oy) (i32.const 1) (i32.const 0))
     (local.set $oy) (local.set $ox)
@@ -112,7 +148,7 @@
       (global.get $flowW) (global.get $flowH) (local.get $ow) (local.get $oh)
       (local.get $sw) (local.get $sh) (local.get $ox) (local.get $oy) (i32.const 0) (i32.const 0) (i32.const 0))
     (call $bandsStages (i32.const 1) (i32.const 0))
-    (if (i32.le_u (call $rxBytes (local.get $ow) (local.get $oh)) (call $faceGuideBytes))
+    (if (i32.le_u (call $rxBytes (local.get $ow) (local.get $oh)) (local.get $capacity))
       (then (call $previewAt (local.get $ow) (local.get $oh) (local.get $guide)))
       (else (call $openPreview (local.get $ow) (local.get $oh)))))
 
@@ -124,13 +160,16 @@
     (global.set $zoomPass (i32.const 0))
     ;; A late orientation tag requires the ordinary orientation step first.
     (if (i32.eqz (call $needsOrientation (global.get $flowOrientation))) (then
-      (global.set $faceGuide (local.get $guide))
       (global.set $flowW (global.get $flowSW))
       (global.set $flowH (global.get $flowSH))
-      (if (call $flowFaceBounds (local.get $p) (f64.load $pool offset=72 (local.get $p))
-            (global.get $faceGuideW) (global.get $faceGuideH))
-        (then (global.set $zoomPass (i32.const 2)))
-        (else (global.set $zoomPass (i32.const 3))))))
+      (global.set $zoomPass (i32.const 3))
+      (if (global.get $cropReplay)
+        (then (local.set $auto (local.get $guide)))
+        (else
+          (global.set $faceGuide (local.get $guide))
+          (if (call $flowFaceBounds (local.get $p) (f64.load $pool offset=72 (local.get $p))
+                (global.get $faceGuideW) (global.get $faceGuideH))
+            (then (global.set $zoomPass (i32.const 2))))))))
     (if (i32.eq (global.get $zoomPass) (i32.const 3)) (then
       ;; Keep the original dimensions for fitting. A late profile makes
       ;; the uncorrected preview ineligible even if all rows are present.
@@ -142,7 +181,7 @@
         (global.set $faceGuide (i32.const 0))
         (return)))))
     ;; Reuse the larger of the two temporary planes for the face window.
-    (local.set $capacity (call $faceGuideBytes))
+    (local.set $capacity (select (i32.const 9216) (call $faceGuideBytes) (global.get $cropReplay)))
     (if (i32.and (i32.ne (global.get $zoomPreview) (i32.const 0))
           (i32.gt_u (global.get $flowLength) (local.get $capacity))) (then
       (local.set $guide (global.get $zoomPreview))
@@ -154,7 +193,7 @@
     (if (i32.eq (global.get $zoomPass) (i32.const 3))
       (then
         (global.set $cropGuide (local.get $auto))
-        (call $zoomAutoOpen (local.get $p) (local.get $guide))
+        (call $zoomAutoOpen (local.get $p) (local.get $guide) (local.get $capacity))
         (global.set $cropGuide (i32.const 0))))
     ;; The row sampler uses the complete profile assembled in pass one.
     (if (i32.eqz (call $zoomAutoRows)) (then (call $metaReset)))
@@ -209,9 +248,10 @@
     (if (i32.eq (local.get $op) (i32.const 12))
       (then
         (if (i32.eq (global.get $zoomPass) (i32.const 1)) (then
+          (if (global.get $cropReplay) (then (return)))
           (call $cropGuideOpen (global.get $flowW) (global.get $flowH)
-            (i32.const 0) (i32.const 0) (i32.const 0) (global.get $flowTarget))
-          (call $zoomAutoOpen (global.get $flowTarget) (i32.const 0))
+            (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 2))
+          (call $zoomAutoOpen (global.get $flowTarget) (i32.const 0) (i32.const 0))
           (return)))
         (if (i32.eq (global.get $zoomPass) (i32.const 2)) (then
           (call $jpegCropRows (global.get $boxY) (global.get $boxH))
@@ -273,10 +313,16 @@
             (call $finishPreview)
             (global.set $flowRows (i32.const 1))))
           ;; Apply the source color profile to the sampled pixels before detection.
-          (global.set $flowData (global.get $faceGuide))
-          (global.set $flowW (global.get $faceGuideW))
-          (global.set $flowH (global.get $faceGuideH))
-          (global.set $faceGuide (i32.const 0))))
+          (if (global.get $cropReplay)
+            (then
+              (global.set $flowData (global.get $cropGuide))
+              (global.set $flowW (i32.const 48)) (global.set $flowH (i32.const 48))
+              (global.set $cropGuide (i32.const 0)))
+            (else
+              (global.set $flowData (global.get $faceGuide))
+              (global.set $flowW (global.get $faceGuideW))
+              (global.set $flowH (global.get $faceGuideH))
+              (global.set $faceGuide (i32.const 0))))))
         (if (i32.eq (global.get $zoomPass) (i32.const 2)) (then
           (global.set $flowW (global.get $boxW)) (global.set $flowH (global.get $boxH))
           (global.set $flowSW (i32.const 0)) (global.set $flowSH (i32.const 0))))
@@ -318,10 +364,19 @@
           (if (i32.and (i32.ne (local.get $shift) (i32.const 0))
               (i32.ne (i32.load8_u $pool offset=11 (local.get $p)) (i32.const 0)))
             (then (call $cropGuideOpen (local.get $m) (local.get $len) (i32.div_u (local.get $rotate) (i32.const 90))
-              (i32.load8_u $pool offset=9 (local.get $p)) (global.get $flowOrientation) (local.get $p))))
+              (i32.load8_u $pool offset=9 (local.get $p)) (global.get $flowOrientation)
+              (i32.load8_u $pool offset=11 (local.get $p)))))
           ;; The row plan already owns the scale, including a zero shift.
           (local.set $w (i32.const 0)) (local.set $h (i32.const 0))))
         (if (call $needsOrientation (global.get $flowOrientation)) (then (global.set $zoomPass (i32.const 0))))
+        (if (i32.and (i32.eq (global.get $zoomPass) (i32.const 1)) (i32.ne (global.get $cropReplay) (i32.const 0)))
+          (then
+            (if (call $cropReplayFits (local.get $shift))
+              (then
+                ;; Open before jpegBind so the coefficient window includes the guide halo.
+                (call $cropGuideOpen (global.get $flowW) (global.get $flowH)
+                  (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 1)))
+              (else (global.set $zoomPass (i32.const 0))))))
         (if (i32.eqz (call $zoomAutoRows)) (then
           (call $flowGridOpen (i32.const 0) (local.get $shift))
           (if (i32.ne (global.get $flowRows) (i32.const 1)) (then (global.set $zoomPass (i32.const 0))))))

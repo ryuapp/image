@@ -60,6 +60,7 @@
   ;; Keep the context on both sides of the output boundary across windows.
   (global $jbTiles (mut i32) (i32.const 0))
   (global $jbWindowRows (mut i32) (i32.const 0))
+  (global $jbGuideOnly (mut i32) (i32.const 0))
   (global $jbOverlap (mut i32) (i32.const 4))
   ;; Each component uses capacity rows plus the saved rows. Keep original
   ;; component heights outside the IDCT descriptors, which are strip-local.
@@ -120,7 +121,10 @@
       (br_if $planes (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (global.get $jfCount))))
     ;; Even a skipped band must preserve the coefficients for the next halo.
     (if (i32.eqz (local.get $h)) (then (return)))
-    ;; Full-resolution zoom samples the rendered RGB rows directly.
+    ;; Reconstruct only the blocks touched by the detector during a guide pass.
+    (if (global.get $jbGuideOnly) (then
+      (call $jpegGuideRows (local.get $origin) (local.get $end))
+      (return)))
     (if (local.get $shift) (then
       (if (global.get $cropGuide) (then (call $jpegGuideRows (local.get $origin) (local.get $end))))))
     (local.set $mode (call $jfPixelRows (local.get $shift) (local.get $adobe) (local.get $skip) (local.get $h)))
@@ -345,5 +349,6 @@
       (call $jpegBandsOutput)
       (local.set $size) (local.set $offset) (local.set $p)
       (global.set $jbState (i32.const 0))
+      (br_if $next (global.get $jbGuideOnly))
       (br_if $next (i32.eqz (local.get $size))))
     (i32.const 1) (local.get $p) (local.get $offset) (local.get $size))

@@ -73,6 +73,26 @@ test("auto crop preserves JPEG strip geometry after info for both scan modes", a
   }
 });
 
+test("full-resolution JPEG smart crops match the canvas across scan modes", async () => {
+  using image = new Image();
+  // An odd number of blocks per row shifts the pattern across band boundaries.
+  // The target height rules out a reduced IDCT even for the narrow crop.
+  for (const progressive of [false, true]) {
+    const input = largeJpeg(progressive, 2305, 1856);
+    const options = { width: 383, height: 1141, fit: "crop", gravity: "auto" } as const;
+    const full = await image
+      .input(split(input))
+      .transform({})
+      .transform(options)
+      .output({ format: "png" });
+    const expected = await new Response(full).bytes();
+    const pipe = image.input(split(input));
+    if (progressive) assert.equal((await pipe.info()).height, 1856);
+    const cropped = await pipe.transform(options).output({ format: "png" });
+    assert.deepEqual(await new Response(cropped).bytes(), expected);
+  }
+});
+
 test("lossless WebP size and payload agree across JPEG replays", async () => {
   using image = new Image();
   for (const progressive of [false, true]) {

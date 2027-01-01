@@ -17,7 +17,7 @@
     (i32.xor (i32.xor (local.get $mask) (local.get $flip))
       (i32.and (i32.shr_u (i32.const 0x78) (i32.shl (local.get $turn) (i32.const 1))) (i32.const 3))))
 
-  (func $cropGuideOpen (param $w i32) (param $h i32) (param $turn i32) (param $flip i32) (param $exif i32) (param $options i32)
+  (func $cropGuideOpen (param $w i32) (param $h i32) (param $turn i32) (param $flip i32) (param $exif i32) (param $gravity i32)
     (local $rev i32)
     (local.set $rev (call $guideReverse (local.get $turn) (local.get $flip) (i32.const 0)))
     (if (local.get $exif) (then
@@ -28,7 +28,7 @@
     ;; Retain the exact auto samples for fallback. The two grids have
     ;; different pixel centers, even on images divisible by 96.
     (global.set $faceGuide (i32.const 0))
-    (if (i32.eq (i32.load8_u $pool offset=11 (local.get $options)) (i32.const 2)) (then
+    (if (i32.eq (local.get $gravity) (i32.const 2)) (then
       (call $faceFit (local.get $w) (local.get $h) (i32.const 1024))
       (global.set $faceGuideH) (global.set $faceGuideW)
       (global.set $faceGuide (call $poolAlloc (call $faceGuideBytes)))
@@ -121,7 +121,7 @@
       (br_if $skip (local.get $useLanczos))
       (if (local.get $guide) (then
         (call $cropGuideOpen (global.get $flowW) (global.get $flowH) (local.get $turn)
-          (i32.load8_u $pool offset=9 (local.get $p)) (global.get $flowOrientation) (local.get $p))))
+          (i32.load8_u $pool offset=9 (local.get $p)) (global.get $flowOrientation) (local.get $guide))))
       (call $api_work.reset)
       (call $api_work.stageBegin (global.get $flowW) (global.get $flowH) (i32.const 1)
         (select (local.get $pw) (local.get $sw) (local.get $preview))
