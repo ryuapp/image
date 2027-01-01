@@ -119,13 +119,12 @@
 
   ;; Column zero predicts from above, row zero from the left, and the
   ;; first pixel from opaque black. Residuals wrap modulo 256.
-  (func $predict (param $dst i32) (param $stride i32) (param $end i32) (param $map i32)
+  (func $predict (param $p i32) (param $dst i32) (param $stride i32) (param $end i32) (param $map i32)
     (local $start i32) (local $first i32) (local $y i32)
-    (local $p i32) (local $rowEnd i32) (local $prev i32)
+    (local $rowEnd i32) (local $prev i32)
     (local $top i32) (local $prediction v128) (local $firstRow i32) (local $out i32)
     (if (i32.lt_u (local.get $stride) (i32.const 4)) (then unreachable))
     (if (i32.and (local.get $stride) (i32.const 3)) (then unreachable))
-    (local.set $p (global.get $input))
     ;; Start vectors at x=0 to keep them inside a tile. The first column
     ;; is overwritten with the required vertical prediction after each row.
     (local.set $prev (i32.const 0xff000000))
@@ -168,11 +167,17 @@
       (local.set $firstRow (i32.const 0))
       (br_if $rows (i32.lt_u (local.get $p) (local.get $end)))))
 
-  (func $usePredictor (param $end i32) (result i32)
+  (func $gradientHeader
+    (call $put (i32.const 57) (i32.const 6)) ;; predictor transform, largest tile size
+    (call $put (i32.const 0) (i32.const 1)) ;; subimage has no color cache
+    (call $one (i32.const 12)) (call $one (i32.const 0)) (call $one (i32.const 0))
+    (call $one (i32.const 255)) (call $one (i32.const 0)))
+
+  (func $usePredictor (param $src i32) (param $end i32) (param $allowFlat i32) (result i32)
     (local $p i32) (local $step i32) (local $smooth i32) (local $n i32) (local $equal i32)
-    (local.set $p (i32.add (global.get $input) (i32.const 4)))
+    (local.set $p (i32.add (local.get $src) (i32.const 4)))
     (local.set $step (i32.add (i32.const 4) (i32.and (i32.shr_u
-      (i32.sub (local.get $end) (global.get $input)) (i32.const 8)) (i32.const -4))))
+      (i32.sub (local.get $end) (local.get $src)) (i32.const 8)) (i32.const -4))))
     (loop $sample
       (if (i32.lt_u (local.get $p) (local.get $end)) (then
         (local.set $equal (i32.add (local.get $equal)
@@ -183,12 +188,13 @@
         (local.set $n (i32.add (local.get $n) (i32.const 1)))
         (local.set $p (i32.add (local.get $p) (local.get $step))) (br $sample))))
     (i32.and (i32.gt_u (local.get $smooth) (i32.shr_u (local.get $n) (i32.const 1)))
-      (i32.lt_u (i32.mul (local.get $equal) (i32.const 5)) (i32.mul (local.get $n) (i32.const 4)))))
+      (i32.or (local.get $allowFlat)
+        (i32.lt_u (i32.mul (local.get $equal) (i32.const 5)) (i32.mul (local.get $n) (i32.const 4))))))
 
   ;; Apply subtract-green to residuals when it removes more nonzeros than it adds.
-  (func $decorrelate (param $src i32) (param $bytes i32)
+  (func $useSubtractGreen (param $src i32) (param $bytes i32) (result i32)
     (local $p i32) (local $end i32) (local $step i32) (local $score i32)
-    (local $g i32) (local $r i32) (local $b i32) (local $v v128)
+    (local $g i32) (local $r i32) (local $b i32)
     (local.set $end (i32.add (local.get $src) (local.get $bytes)))
     (local.set $step (i32.add (i32.const 4) (i32.and (i32.shr_u (local.get $bytes) (i32.const 10)) (i32.const -4))))
     (local.set $p (local.get $src))
@@ -200,8 +206,11 @@
         (i32.add (i32.eq (local.get $r) (local.get $g)) (i32.eq (local.get $b) (local.get $g)))
         (i32.add (i32.eqz (local.get $r)) (i32.eqz (local.get $b))))))
       (br_if $sample (i32.lt_u (local.tee $p (i32.add (local.get $p) (local.get $step))) (local.get $end))))
-    (if (i32.le_s (local.get $score) (i32.const 0)) (then (return)))
-    (call $put (i32.const 5) (i32.const 3))
+    (i32.gt_s (local.get $score) (i32.const 0)))
+
+  (func $subtractGreenBytes (param $src i32) (param $bytes i32)
+    (local $p i32) (local $end i32) (local $v v128)
+    (local.set $end (i32.add (local.get $src) (local.get $bytes)))
     (local.set $p (local.get $src))
     ;; The final vector may overlap the as-yet unused token arena.
     (loop $transform
@@ -289,6 +298,7 @@
         (i32.mul (i32.shr_u (local.get $y) (i32.const 4)) (call $ceilShift (local.get $stride) (i32.const 6)))))))
 
   (func $parse (param $src i32) (param $end i32) (param $stride i32) (param $tokens i32) (param $period i32) (param $map i32)
+    (result i32)
     (local $group i32)
     (local $p i32) (local $v i32) (local $limit i32) (local $len i32)
     (local $above i32) (local $distanceIndex i32) (local $slot i32) (local $prior i32) (local $found i32)
@@ -356,7 +366,8 @@
         (local.set $p (i32.add (local.get $p) (i32.const 4)))))
       (br_if $scan (i32.lt_u (local.get $p) (local.get $end))))
     (call $webpSpan (local.get $tokens) (i32.const 4))
-    (i32.store (local.get $tokens) (local.get $end)))
+    (i32.store (local.get $tokens) (local.get $end))
+    (i32.add (local.get $tokens) (i32.const 4)))
 
   ;; A streaming pass keeps the trees, residuals and match records, but
   ;; reserves only header space and a bounded output window.
@@ -529,7 +540,8 @@
     (if (global.get $lStreaming) (then
       (local.set $tokens (i32.add (local.get $out) (i32.const 196608)))))
     (if (i32.eqz (local.get $period)) (then
-      (if (if (result i32) (local.get $method) (then (i32.const 0)) (else (call $usePredictor (local.get $out)))) (then
+      (if (if (result i32) (local.get $method) (then (i32.const 0))
+          (else (call $usePredictor (local.get $src) (local.get $out) (i32.const 0)))) (then
         ;; Large residuals borrow the unused output area before bit emission.
         (if (i32.and (i32.eqz (global.get $lStreaming)) (i32.gt_u (local.get $bytes) (i32.const 12582912)))
           (then (local.set $src (i32.add (local.get $out) (i32.const 32))))
@@ -546,7 +558,7 @@
         (local.set $avg (call $planTiles (local.get $map) (local.get $stride) (local.get $bytes)))
         ;; Near-zero residuals cost less with a single mode and no tile map.
         (if (i32.lt_u (local.get $avg) (i32.const 8)) (then (local.set $map (i32.const 0))))))
-      (call $predict (local.get $src) (local.get $stride) (local.get $out) (local.get $map))
+      (call $predict (global.get $input) (local.get $src) (local.get $stride) (local.get $out) (local.get $map))
       (if (i32.and (i32.eqz (global.get $lStreaming)) (i32.lt_u (local.get $src) (i32.add (local.get $out) (local.get $bytes)))) (then
         (memory.copy (global.get $input) (local.get $src) (local.get $bytes))
         (local.set $src (global.get $input))))
@@ -554,12 +566,10 @@
         (then
           (call $put (i32.const 17) (i32.const 6))
           (call $writeMap (local.get $map) (local.get $tiles) (i32.const 0)))
-        (else
-          (call $put (i32.const 57) (i32.const 6)) ;; predictor transform, largest tile size
-          (call $put (i32.const 0) (i32.const 1)) ;; subimage has no color cache
-          (call $one (i32.const 12)) (call $one (i32.const 0)) (call $one (i32.const 0))
-          (call $one (i32.const 255)) (call $one (i32.const 0))))
-      (call $decorrelate (local.get $src) (local.get $bytes))))
+        (else (call $gradientHeader)))
+      (if (call $useSubtractGreen (local.get $src) (local.get $bytes)) (then
+        (call $put (i32.const 5) (i32.const 3))
+        (call $subtractGreenBytes (local.get $src) (local.get $bytes))))))
     (if (local.get $map) (then
       (local.set $map (call $splitTiles (local.get $map) (local.get $tiles) (local.get $avg)))))
     (if (local.get $map)
@@ -569,7 +579,7 @@
     (memory.fill (global.get $losslessGroups) (i32.const 0) (select (i32.const 8768) (i32.const 4384) (local.get $map)))
     (memory.fill (global.get $losslessHash) (i32.const 255) (i32.const 16384))
     (call $parse (local.get $src) (i32.add (local.get $src) (local.get $bytes))
-      (local.get $stride) (local.get $tokens) (local.get $period) (local.get $map))
+      (local.get $stride) (local.get $tokens) (local.get $period) (local.get $map)) drop
     ;; Tree construction replaces counts with codes. The match hash is
     ;; dead after parsing, so use it to save the original frequencies.
     (if (global.get $lStreaming) (then
@@ -686,27 +696,67 @@
     (i32.store offset=4 (local.get $out) (i32.sub (local.get $size) (i32.const 8)))
     (local.get $size))
 
+  ;; VP8L transforms apply to the whole frame. A flat opening strip can
+  ;; still precede detailed content, so allow prediction on flat samples.
+  (global $bandGradient (mut i32) (i32.const 0))
+  (global $bandGreen (mut i32) (i32.const 0))
+
+  ;; The first row of each later strip needs the previous strip's last
+  ;; unfiltered row. Prepend it and discard its residuals. Writing two
+  ;; rows behind the source keeps both the top and top-left pixels live.
+  (func $predictBand (param $stride i32) (param $bytes i32) (param $first i32) (result i32)
+    (local $src i32) (local $dst i32) (local $end i32)
+    (local.set $dst (i32.add (global.get $input) (local.get $stride)))
+    (local.set $src (i32.add (local.get $dst) (i32.shl (local.get $stride) (i32.const 1))))
+    (local.set $end (i32.add (local.get $src) (local.get $bytes)))
+    (if (local.get $first) (then
+      (global.set $bandGradient (call $usePredictor (local.get $src) (local.get $end) (i32.const 1)))))
+    (if (i32.eqz (global.get $bandGradient)) (then
+      (memory.copy (local.get $dst) (local.get $src) (local.get $bytes))
+      (return (local.get $dst))))
+    (if (local.get $first)
+      (then (call $predict (local.get $src) (local.get $dst) (local.get $stride) (local.get $end) (i32.const 0)))
+      (else
+        (local.set $src (i32.sub (local.get $src) (local.get $stride)))
+        (memory.copy (local.get $src) (global.get $input) (local.get $stride))
+        (call $predict (local.get $src) (global.get $input) (local.get $stride) (local.get $end) (i32.const 0))))
+    (memory.copy (global.get $input) (i32.sub (local.get $end) (local.get $stride)) (local.get $stride))
+    (local.get $dst))
+
   ;; One codebook for the frame. Seed every legal literal, length and
   ;; distance so later strips can introduce arbitrary new symbols.
+  ;; Mode 0 encodes raw pixels, 1 measures them, 2 encodes predicted rows.
   (func $losslessBand (param $stride i32) (param $bytes i32)
-      (param $first i32) (param $last i32) (result i32)
+      (param $first i32) (param $last i32) (param $mode i32) (result i32)
+    (local $src i32)
     (local $end i32) (local $tokens i32) (local $p i32) (local $output i32)
-    ;; Reserve the complete band in one frame. Bound the source before
-    ;; computing space for 60 bits per literal and 8 bytes per match.
+    (local $tokenBytes i32) (local $total i32)
+    ;; Parse into the space after the tree header. Each 8-byte match
+    ;; replaces at least four pixels. Only the recorded matches survive.
     (if (i32.gt_u (local.get $bytes) (global.get $memoryLimit)) (then unreachable))
-    (local.set $output (i32.add (i32.const 8192) (i32.mul (local.get $bytes) (i32.const 2))))
-    ;; prepare supplies 64 bytes of lookahead, including the final 8-byte flush.
-    (call $prepare (i32.add (local.get $bytes) (i32.add (i32.sub (local.get $output) (i32.const 56))
-      (i32.shr_u (local.get $bytes) (i32.const 1)))))
-    (local.set $end (i32.add (global.get $input) (local.get $bytes)))
-    (local.set $tokens (i32.add (local.get $end) (local.get $output)))
+    (local.set $src (global.get $input))
+    (if (i32.eq (local.get $mode) (i32.const 2)) (then
+      (local.set $src (call $predictBand (local.get $stride) (local.get $bytes) (local.get $first)))))
+    (local.set $end (i32.add (local.get $src) (local.get $bytes)))
+    (call $prepare (i32.add (i32.sub (local.get $end) (global.get $input))
+      (i32.add (i32.const 8192) (i32.shr_u (local.get $bytes) (i32.const 1)))))
+    (if (i32.eq (local.get $mode) (i32.const 2)) (then
+      (if (local.get $first) (then
+        (global.set $bandGreen (call $useSubtractGreen (local.get $src) (local.get $bytes)))))
+      (if (global.get $bandGreen) (then (call $subtractGreenBytes (local.get $src) (local.get $bytes))))))
+    (local.set $tokens (i32.add (local.get $end) (i32.const 8192)))
     (global.set $dst (local.get $end))
     (memory.fill (global.get $bandCounts) (i32.const 0) (i32.const 4384))
     (memory.fill (global.get $losslessHash) (i32.const 255) (i32.const 16384))
-    (call $parse (global.get $input) (local.get $end) (local.get $stride) (local.get $tokens) (i32.const 0) (i32.const 0))
+    (local.set $tokenBytes (i32.sub (call $parse (local.get $src) (local.get $end)
+      (local.get $stride) (local.get $tokens) (i32.const 0) (i32.const 0)) (local.get $tokens)))
+    (memory.copy (global.get $losslessSnapshot) (global.get $bandCounts) (i32.const 4384))
     (if (local.get $first)
       (then
         (global.set $pending (i64.const 0)) (global.set $bits (i32.const 0))
+        (if (i32.eq (local.get $mode) (i32.const 2)) (then
+          (if (global.get $bandGradient) (then (call $gradientHeader)))
+          (if (global.get $bandGreen) (then (call $put (i32.const 5) (i32.const 3))))))
         (call $put (i32.const 0) (i32.const 3))
         (local.set $p (global.get $bandCounts))
         (loop $seed
@@ -715,8 +765,23 @@
         (call $writeGroup (i32.const 0))
         (memory.copy (global.get $bandCodes) (global.get $bandCounts) (i32.const 4384)))
       (else (memory.copy (global.get $bandCounts) (global.get $bandCodes) (i32.const 4384))))
-    (call $image (global.get $input) (local.get $end) (local.get $tokens)
-      (i32.const 0) (local.get $stride) (global.get $input) (local.get $end))
+    ;; Include the unflushed bits from the preceding strip. The size pass
+    ;; only needs the bit count, including the final partial byte.
+    (local.set $total (i32.add (global.get $bits) (call $groupBits (i32.const 0))))
+    (if (i32.eq (local.get $mode) (i32.const 1)) (then
+      (global.set $bits (i32.and (local.get $total) (i32.const 31)))
+      (return (i32.add (i32.sub (global.get $dst) (local.get $end))
+        (select (i32.shr_u (i32.add (local.get $total) (i32.const 7)) (i32.const 3))
+          (i32.shl (i32.shr_u (local.get $total) (i32.const 5)) (i32.const 2)) (local.get $last))))))
+    ;; Leave room for the writer's 8-byte flush before the first match.
+    (local.set $output (i32.add (global.get $dst) (i32.add (i32.const 8)
+      (i32.shr_u (i32.add (local.get $total) (i32.const 7)) (i32.const 3)))))
+    (if (i32.gt_u (local.get $output) (local.get $tokens)) (then
+      (call $mmReserve (local.get $output) (local.get $tokenBytes))
+      (memory.copy (local.get $output) (local.get $tokens) (local.get $tokenBytes))
+      (local.set $tokens (local.get $output))))
+    (call $image (local.get $src) (local.get $end) (local.get $tokens)
+      (i32.const 0) (local.get $stride) (local.get $src) (local.get $end))
     (if (local.get $last) (then
       (call $webpSpan (global.get $dst) (i32.const 8))
       (i64.store (global.get $dst) (global.get $pending))

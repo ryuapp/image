@@ -103,6 +103,7 @@
     (call $metaReset)
     (call $framesReset)
     (global.set $zoomPass (i32.const 0))
+    (global.set $losslessPass (i32.const 0))
     (global.set $flowEOF (i32.const 0))
     (global.set $flowRemaining (i32.const 0))
     (global.set $flowEnd (i32.const 0))
@@ -114,6 +115,16 @@
       (then
         (call $flowFill (i32.const 8))
         (global.set $flowPartial (i32.const 1)))))
+
+  ;; Format conversion with at most one ordinary scale-down. The first word
+  ;; identifies an overlay, bytes 8..15 hold geometry and paint flags.
+  (func $simpleScale (result i32)
+    (local $p i32)
+    (if (i32.or (global.get $flowInner) (global.get $flowNested)) (then (return (i32.const 0))))
+    (if (i32.eqz (global.get $flowSteps)) (then (return (i32.const 1))))
+    (if (i32.ne (global.get $flowSteps) (i32.const 1)) (then (return (i32.const 0))))
+    (local.set $p (call $flowStepAt (i32.const 0)))
+    (i32.and (i32.eqz (i32.load $pool (local.get $p))) (i64.eqz (i64.load $pool offset=8 (local.get $p)))))
 
   (func $flowHeader
     (local $p i32) (local $mode i32) (local $need i32) (local $saved i32)
@@ -145,7 +156,14 @@
       (then (global.set $flowReduce (i32.const 0))))
     (if (i32.eq (global.get $flowKind) (i32.const 1))
       (then
-        (if (i32.eqz (global.get $flowReplay)) (then (call $zoomOpen (local.get $p))))
+        (if (i32.eqz (global.get $flowReplay)) (then
+          (global.set $jpegReplayToken (global.get $flowToken))
+          (global.set $jpegUnread (i32.const 0))
+          (call $zoomOpen (local.get $p))
+          (if (i32.and (i32.and (i32.eq (global.get $flowFormat) (i32.const 3))
+                  (f64.eq (global.get $flowQuality) (f64.const 100)))
+                (call $simpleScale))
+            (then (global.set $losslessPass (i32.const 1))))))
         ;; Keep the checkpoint length bound to this reservation through
         ;; the upload and the reader's first access to the saved header.
         (if (local.tee $saved (global.get $flowSaved))

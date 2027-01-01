@@ -183,6 +183,40 @@ test("GIF reuses complete sub-block windows for RGBA rows without touching the r
   assert.deepEqual((await readPixels(stream(encoded))).data, raw.data);
 });
 
+test("large GIF rows preserve exact colors, late transparency and palette overflow", async () => {
+  using images = new Image();
+  const width = 2049;
+  const height = 2048;
+  const data = new Uint8Array(width * height * 4);
+  const pixels = new Uint32Array(data.buffer);
+  for (let i = 0; i < pixels.length; i++) pixels[i] = 0xff000000 | (i % 255);
+  pixels[pixels.length - 1] = 0;
+  for (const overflow of [false, true]) {
+    // Transparency occupies one slot, so the last opaque color may force
+    // a histogram after almost the entire image used exact indices.
+    if (overflow) pixels[pixels.length - 2] = 0xff00ffff;
+    const png = fixture({ width, height, data }, { format: "png" });
+    const encode = async (resident: boolean) => {
+      const pipe = images.input(stream(png));
+      const body = await (resident ? pipe.transform({}).transform({}) : pipe).output({
+        format: "gif",
+      });
+      return new Response(body).bytes();
+    };
+    const gif = await encode(false);
+    assert.equal(Buffer.compare(gif, await encode(true)), 0);
+    const resize = async (resident: boolean) => {
+      const pipe = images.input(stream(gif));
+      if (!resident) assert.equal((await pipe.info()).width, width);
+      const body = await (resident ? pipe.transform({}) : pipe)
+        .transform({ width: 723 })
+        .output({ format: "png" });
+      return new Response(body).bytes();
+    };
+    assert.equal(Buffer.compare(await resize(false), await resize(true)), 0);
+  }
+});
+
 test("GIF palette preserves blue shades and handles transparency in the next chunk", async () => {
   const width = 256,
     height = 129;

@@ -484,3 +484,9 @@
     (i32.const 0) (global.get $grW) (global.get $grH) (global.get $grTime))
   (func (export "frameStatus") (result i32 i32)
     (global.get $gdPhase) (global.get $gdLoop))
+
+  ;; A single frame covering the screen does not need a compositing canvas.
+  (func $gifSingleScreen (result i32)
+    (i32.eqz (i32.or (global.get $gdPhase)
+      (i32.or (i32.xor (global.get $gdW) (global.get $grW))
+        (i32.xor (global.get $gdH) (global.get $grH))))))

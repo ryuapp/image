@@ -104,7 +104,7 @@
     (i32.sub (i32.const 0) (i32.add (i32.const 4) (global.get $gwWindow))))
 
   (func $gifPush (param $bytes i32) (result i32)
-    (local $n i32) (local $last i32) (local $length i32)
+    (local $n i32) (local $last i32)
     (if (i32.or (i32.gt_u (i32.sub (local.get $bytes) (i32.const 1)) (i32.const 131071))
         (i32.and (local.get $bytes) (i32.const 3))) (then unreachable))
     (local.set $n (i32.shr_u (local.get $bytes) (i32.const 2)))
@@ -125,6 +125,10 @@
     (if (i32.lt_s (global.get $gwColors) (i32.const 0))
       (then (drop (call $gifColors (local.get $n) (i32.const 1))))
       (else (call $gifExact (local.get $n) (i32.const 0) (global.get $gwAlpha) (i32.const 1)) (drop) (drop)))
+    (call $gifWriteIndices (local.get $n) (local.get $last)))
+
+  (func $gifWriteIndices (param $n i32) (param $last i32) (result i32)
+    (local $length i32)
     (global.set $writePtr (global.get $gifFramedBytes))
     (local.set $length (call $gifBlocks (call $gifWrite (local.get $n) (local.get $last))))
     (if (local.get $last) (then
@@ -133,3 +137,94 @@
       (i32.store16 offset=163840 (local.get $length) (i32.const 0x3b00))
       (local.set $length (i32.add (local.get $length) (i32.add (i32.const 1) (global.get $gwFinal))))))
     (local.get $length))
+
+  ;; The decoder still owns main memory while rows arrive. Keep the RGB
+  ;; histogram in the pool with 512 hash slots and a one-based RGB palette.
+  ;; A 16-bit sample is either a histogram bin, 0x8000 for transparency,
+  ;; or 0x8001..0x8100 for a color seen before exact palette overflow.
+  (global $gpHistogram (mut i32) (i32.const 0))
+  (global $gpSlots (mut i32) (i32.const 0))
+  (global $gpPalette (mut i32) (i32.const 0))
+  (global $gpColors (mut i32) (i32.const 0))
+  (global $gpAlpha (mut i32) (i32.const 0))
+  (func $gifPackOpen (param $base i32) (param $slots i32) (param $palette i32)
+    (global.set $gpHistogram (local.get $base))
+    (global.set $gpSlots (local.get $slots))
+    (global.set $gpPalette (local.get $palette))
+    (global.set $gpColors (i32.const 0))
+    (global.set $gpAlpha (i32.const 0)))
+
+  (func $gifPackColor (param $rgb i32) (param $bin i32) (result i32)
+    (local $slot i32) (local $p i32) (local $id i32)
+    (local.set $slot (i32.shr_u (i32.mul (local.get $rgb) (i32.const 0x9e3779b1)) (i32.const 23)))
+    (loop $probe
+      (local.set $p (i32.add (global.get $gpSlots) (i32.shl (local.get $slot) (i32.const 1))))
+      (local.set $id (i32.load16_u $pool (local.get $p)))
+      (if (i32.eqz (local.get $id)) (then
+        (if (i32.ge_u (i32.add (global.get $gpColors) (global.get $gpAlpha)) (i32.const 256))
+          (then (global.set $gpColors (i32.const -1)) (return (local.get $bin))))
+        (global.set $gpColors (local.tee $id (i32.add (global.get $gpColors) (i32.const 1))))
+        (i32.store16 $pool (local.get $p) (local.get $id))
+        (i32.store $pool (call $addr (global.get $gpPalette) (local.get $id)) (local.get $rgb))))
+      (local.set $slot (i32.and (i32.add (local.get $slot) (i32.const 1)) (i32.const 511)))
+      (br_if $probe (i32.ne (i32.load $pool (call $addr (global.get $gpPalette) (local.get $id))) (local.get $rgb))))
+    (i32.add (i32.const 32768) (local.get $id)))
+
+  (func $gifPackRow (param $src i32) (param $dst i32) (param $bytes i32)
+    (local $v i32) (local $bin i32) (local $p i32) (local $sum v128)
+    (loop $pixels
+      (local.set $v (i32.load $pool (local.get $src)))
+      (if (i32.lt_u (local.get $v) (i32.const 0x80000000))
+        (then
+          (global.set $gpAlpha (i32.const 1))
+          (if (i32.eq (global.get $gpColors) (i32.const 256)) (then (global.set $gpColors (i32.const -1))))
+          (local.set $bin (i32.const 32768)))
+        (else
+          (local.set $bin (call $gifBin (local.get $v)))
+          (local.set $p (i32.add (global.get $gpHistogram) (i32.shl (local.get $bin) (i32.const 4))))
+          ;; Same [count, red, green, blue] sums as gifColors.
+          (local.set $sum (i32x4.extend_low_i16x8_u (i16x8.extend_low_i8x16_u
+            (i32x4.splat (i32.or (i32.shl (local.get $v) (i32.const 8)) (i32.const 1))))))
+          (v128.store $pool (local.get $p) (i32x4.add (v128.load $pool (local.get $p)) (local.get $sum)))
+          (if (i32.ge_s (global.get $gpColors) (i32.const 0)) (then
+            (local.set $bin (call $gifPackColor (i32.and (local.get $v) (i32.const 0xffffff)) (local.get $bin)))))))
+      (i32.store16 $pool (local.get $dst) (local.get $bin))
+      (local.set $src (i32.add (local.get $src) (i32.const 4)))
+      (local.set $dst (i32.add (local.get $dst) (i32.const 2)))
+      (br_if $pixels (local.tee $bytes (i32.sub (local.get $bytes) (i32.const 4))))))
+
+  (func $gifPackHeader (result i32)
+    (local $i i32) (local $p i32) (local $v i32)
+    (global.set $gwAlpha (global.get $gpAlpha))
+    (global.set $gwColors (global.get $gpColors))
+    (if (i32.lt_s (global.get $gpColors) (i32.const 0))
+      (then (memory.copy 0 $pool (global.get $gifHistogram) (global.get $gpHistogram) (i32.const 524288))))
+    ;; Resolve early palette references once, including a late transparent index.
+    (loop $palette
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (local.set $p (call $addr (global.get $gpPalette) (local.get $i)))
+      (local.set $v (i32.load $pool (local.get $p)))
+      (if (i32.lt_s (global.get $gpColors) (i32.const 0))
+        (then (i32.store $pool (local.get $p) (call $gifBin (local.get $v))))
+        (else (call $gif.gifExactPalette.i32.store (i32.mul (local.get $i) (i32.const 3)) (local.get $v))))
+      (br_if $palette (i32.lt_u (local.get $i) (i32.const 256))))
+    (call $gifWriterHeader))
+
+  (func $gifPackWrite (param $src i32) (param $bytes i32) (result i32)
+    (local $i i32) (local $v i32) (local $n i32)
+    (local.set $n (i32.shr_u (local.get $bytes) (i32.const 2)))
+    (loop $map
+      (local.set $v (i32.load16_u $pool (i32.add (local.get $src) (i32.shl (local.get $i) (i32.const 1)))))
+      (if (i32.eq (local.get $v) (i32.const 32768))
+        (then (local.set $v (i32.const 0)))
+        (else
+          (if (i32.lt_s (global.get $gpColors) (i32.const 0))
+            (then
+              (if (i32.gt_u (local.get $v) (i32.const 32768)) (then
+                (local.set $v (i32.load $pool (call $addr (global.get $gpPalette) (i32.sub (local.get $v) (i32.const 32768)))))))
+              (local.set $v (call $gif.gifIndexMap.i32.load8_u (local.get $v))))
+            (else (local.set $v (i32.sub (i32.add (local.get $v) (global.get $gpAlpha)) (i32.const 32769)))))))
+      (call $gif.gifIndices.i32.store8 (local.get $i) (local.get $v))
+      (br_if $map (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $n))))
+    (global.set $gwPos (i32.add (global.get $gwPos) (local.get $bytes)))
+    (call $gifWriteIndices (local.get $n) (i32.eq (global.get $gwPos) (global.get $gwLength))))

@@ -30,24 +30,32 @@
 
   ;; A row consumer may be a canvas, a chain of transforms or a thumbnail.
   ;; The strip encoder and decoder have independent memories and live concurrently.
-  (func $flowGridOpen (param $alpha i32)
+  (func $flowGridOpen (param $alpha i32) (param $reduced i32)
     (local $mode i32) (local $w i32) (local $h i32) (local $p i32) (local $i i32)
     (local $color i32) (local $stream i32) (local $mark i32)
     (local.set $p (global.get $flowTarget))
-    (if (i32.or (global.get $flowInner) (global.get $flowNested))
-      (then
-        (local.set $mode (i32.const 1)))
-      (else
-        ;; A pending profile must be applied before filtering the pixels.
-        (if (i32.eqz (i32.or (i32.or (global.get $flowFieldCount) (i32.load $pool offset=8 (global.get $flowParts)))
-            (i32.or (global.get $flowHasExif)
-              (i32.and (i32.eq (global.get $flowKind) (i32.const 2)) (global.get $pngInterlace)))))
-          (then (if (call $reduceRowsOpen (global.get $routeBuffered)) (then (return)))))
-        (call $api_inputGrid (global.get $flowW) (global.get $flowH) (global.get $flowHasExif)
-            (global.get $flowOrientation) (i32.load16_u $pool offset=4 (local.get $p))
-            (i32.load16_u $pool offset=6 (local.get $p))
-            (i32.ne (i32.load8_u $pool offset=13 (local.get $p)) (i32.const 0))
-            (i32.load8_u $pool offset=10 (local.get $p))) (local.set $h) (local.set $w) (local.set $mode)))
+    (block $plan
+      (if (i32.or (global.get $flowInner) (global.get $flowNested))
+        (then (local.set $mode (i32.const 1)) (br $plan)))
+      (if (i32.eq (global.get $flowFormat) (i32.const 5)) (then
+        ;; Keep the existing sampler for reduced IDCT and interlaced input.
+        (block $canvas
+          (br_if $canvas (i32.or (local.get $reduced) (global.get $flowMulti)))
+          (br_if $canvas (i32.or (global.get $flowHasExif) (global.get $flowOrientation)))
+          (br_if $canvas (i32.and (i32.eq (global.get $flowKind) (i32.const 2)) (global.get $pngInterlace)))
+          (br_if $canvas (i32.eqz (call $gifSimpleRows (global.get $flowW) (global.get $flowH))))
+          (global.set $flowReduce (i32.const 0))
+          (br $plan))))
+      ;; A pending profile must be applied before filtering the pixels.
+      (if (i32.eqz (i32.or (i32.or (global.get $flowFieldCount) (i32.load $pool offset=8 (global.get $flowParts)))
+          (i32.or (global.get $flowHasExif)
+            (i32.and (i32.eq (global.get $flowKind) (i32.const 2)) (global.get $pngInterlace)))))
+        (then (if (call $reduceRowsOpen (global.get $routeBuffered)) (then (return)))))
+      (call $api_inputGrid (global.get $flowW) (global.get $flowH) (global.get $flowHasExif)
+          (global.get $flowOrientation) (i32.load16_u $pool offset=4 (local.get $p))
+          (i32.load16_u $pool offset=6 (local.get $p))
+          (i32.ne (i32.load8_u $pool offset=13 (local.get $p)) (i32.const 0))
+          (i32.load8_u $pool offset=10 (local.get $p))) (local.set $h) (local.set $w) (local.set $mode))
     (if (i32.eq (local.get $mode) (i32.const 1))
       (then
         (if (call $flowCheck (global.get $flowW) (global.get $flowH) (i32.const 2))
@@ -85,7 +93,7 @@
             (return)))
         ;; A row plan owns the color stage unless the final strip writer
         ;; must apply the source profile itself.
-        (if (i32.or (i32.eqz (local.get $stream)) (i32.eq (global.get $flowFormat) (i32.const 6))) (then
+        (if (i32.or (i32.eqz (local.get $stream)) (i32.ge_u (global.get $flowFormat) (i32.const 5))) (then
           (local.set $color (i32.const 1))
           (global.set $flowOutputRows (i32.const 1))))
         (global.set $flowRows (i32.const 2))
@@ -595,7 +603,7 @@
       (else
         ;; stripPush counts visible bytes. Leave space at the right edge
         ;; for the AVIF cell's replicated columns.
-        (local.set $len (local.get $p))
+        (local.set $len (i32.add (local.get $p) (global.get $flowPredictOffset)))
         (if (i32.eq (global.get $band_sinkMode) (i32.const 2)) (then
           (local.set $len (i32.mul (i32.div_u (local.get $p) (local.get $n))
             (i32.shl (global.get $band_gridWidth) (i32.const 2))))))
@@ -676,8 +684,16 @@
   (func $bandsWebp (param $data i32) (param $bytes i32) (param $packed i32)
     (local $start i32) (local $size i32) (local $mask i32) (local $carry i32)
     (local $p i32) (local $n i32) (local $dst i32)
-    (call $band_stripWebp (global.get $band_sinkAlpha) (local.get $packed))
+    (call $band_stripWebp (global.get $band_sinkAlpha) (local.get $packed)
+      (select (i32.const 2) (i32.eq (global.get $losslessPass) (i32.const 1)) (global.get $flowPredictOffset)))
     (local.set $carry) (local.set $mask) (local.set $size) (local.set $start)
+    (if (global.get $losslessPass) (then
+      (if (i32.eq (global.get $losslessPass) (i32.const 2)) (then
+        (if (i32.eqz (global.get $flowRewind)) (then (global.set $flowRewind (global.get $flowTop))))
+        (local.set $dst (call $poolAlloc (local.get $size)))
+        (memory.copy $pool $bandMemory (call $intoPool (local.get $dst) (local.get $start) (local.get $size) (call $bandLimit)))
+        (call $bandsPieces (local.get $dst) (local.get $size))))
+      (return)))
     (if (local.get $mask) (then
       (local.set $p (call $api_work.maskOpen (local.get $bytes) (local.get $mask)))
       (memory.copy $workMemory $pool (call $fromPool (local.get $p) (local.get $data) (local.get $bytes) (call $workLimit)))
@@ -750,6 +766,9 @@
     (if (i32.eqz (i32.ge_s (global.get $flowBandSize) (i32.const 0)))
       (then
         (call $flowFail (i32.const 19)) unreachable))
+    ;; The size pass publishes the header. Only the replay emits the final pad.
+    (if (i32.eq (global.get $losslessPass) (i32.const 2))
+      (then (drop (call $api_band.sinkNext (local.get $frame)))))
     (loop $next
       (local.set $n (call $api_band.sinkNext (local.get $frame)))
       (if (i32.eqz (local.get $n))
@@ -757,6 +776,7 @@
           (return)))
       (if (i32.lt_s (local.get $n) (i32.const 0))
         (then
+          (if (i32.eq (global.get $losslessPass) (i32.const 1)) (then (return)))
           (local.set $q (i32.load $pool (select (global.get $flowMasks) (global.get $flowColors) (i32.eq (local.get $n) (i32.const -1)))))
           (loop $part
             (if (local.get $q)

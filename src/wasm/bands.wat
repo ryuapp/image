@@ -347,12 +347,12 @@
   (func (export "stripMask") (param $stride i32) (param $size i32) (param $flags i32) (result i32)
     (call $alphaToGreen (i32.add (global.get $input) (local.get $size)))
     (call $losslessBand (local.get $stride) (local.get $size)
-      (i32.and (local.get $flags) (i32.const 1)) (i32.and (i32.shr_u (local.get $flags) (i32.const 1)) (i32.const 1)))
+      (i32.and (local.get $flags) (i32.const 1)) (i32.and (i32.shr_u (local.get $flags) (i32.const 1)) (i32.const 1)) (i32.const 0))
     (memory.copy (global.get $maskState) (global.get $bandCodes) (i32.const 4384))
     (i64.store offset=4384 (global.get $maskState) (global.get $pending))
     (i32.store offset=4392 (global.get $maskState) (global.get $bits)))
 
-  (func $stripWebp (param $alpha i32) (param $packed i32) (result i32 i32 i32 i32)
+  (func $stripWebp (param $alpha i32) (param $packed i32) (param $mode i32) (result i32 i32 i32 i32)
     (local $size i32) (local $ptr i32) (local $n i32) (local $first i32) (local $last i32)
     (local $carry i32) (local $mask i32)
     (local.set $size (call $stripBytes (global.get $stripN)))
@@ -371,8 +371,10 @@
         (local.set $ptr (global.get $vpBuffer))
         (local.set $carry (i32.load8_u (i32.sub (local.get $ptr) (i32.const 1)))))
       (else
+        (if (i32.eq (local.get $mode) (i32.const 2)) (then
+          (local.set $ptr (i32.add (local.get $ptr) (call $stripBytes (i32.const 1))))))
         (local.set $n (call $losslessBand (call $stripBytes (i32.const 1)) (local.get $size)
-          (local.get $first) (local.get $last)))))
+          (local.get $first) (local.get $last) (local.get $mode)))))
     (global.set $stripBytes (i32.add (global.get $stripBytes) (local.get $n)))
     (local.get $ptr) (local.get $n) (local.get $mask) (local.get $carry))
 

@@ -73,6 +73,24 @@ test("auto crop preserves JPEG strip geometry after info for both scan modes", a
   }
 });
 
+test("lossless WebP size and payload agree across JPEG replays", async () => {
+  using image = new Image();
+  for (const progressive of [false, true]) {
+    const input = largeJpeg(progressive, 2305, 1856);
+    const pipe = image.input(split(input));
+    if (progressive) assert.equal((await pipe.info()).width, 2305);
+    const webp = await new Response(await pipe.output({ format: "webp", quality: 100 })).bytes();
+    assert.equal(new DataView(webp.buffer, webp.byteOffset).getUint32(4, true), webp.length - 8);
+    // A multi-step pipeline retains its encoded partitions in one pass.
+    const expected = await image
+      .input(split(input))
+      .transform({})
+      .transform({})
+      .output({ format: "webp", quality: 100 });
+    assert.equal(Buffer.compare(webp, await new Response(expected).bytes()), 0);
+  }
+});
+
 test("64 MP sequential and progressive JPEG produce identical reduced samples", async () => {
   using image = new Image();
   let expected;

@@ -70,6 +70,39 @@ test("lossless WebP matches repeated PNG rows across pixel and band boundaries",
   }
 });
 
+test("PNG to lossless WebP keeps the same transforms through a one-row final strip", async () => {
+  using images = new Image();
+  for (const step of [1, 97, 1]) {
+    const input = pattern(257, 129);
+    const { data, width } = input;
+    // Grayscale in the first strip, then independent RGB and alpha.
+    for (let i = 0; i < 64 * width; i++) {
+      const gray = (i % width) * step + Math.floor(i / width);
+      data.fill(gray & 255, 4 * i, 4 * i + 3);
+    }
+    const pipe = images.input(byteStream(samplePng(input, { color: 6 })));
+    await pipe.info();
+    const stream = await pipe.output({ format: "webp", quality: 100 });
+    assert.deepEqual((await unpack(stream)).data, data);
+  }
+});
+
+test("lossless WebP keeps a smooth PNG alpha ramp compact across strips", async () => {
+  using images = new Image();
+  const input = pattern(513, 257);
+  for (let i = 0; i < input.width * input.height; i++) {
+    input.data.fill(255, 4 * i, 4 * i + 3);
+    input.data[4 * i + 3] = (i % input.width) + Math.floor(i / input.width);
+  }
+  const stream = await images
+    .input(byteStream(samplePng(input, { color: 6 })))
+    .output({ format: "webp", quality: 100 });
+  const bytes = await new Response(stream).bytes();
+  // The RIFF writer retains the compressed payload until its length is known.
+  assert.ok(bytes.length < (input.width * input.height) / 8);
+  assert.deepEqual((await unpack(byteStream(bytes))).data, input.data);
+});
+
 test("ordinary row resizes match canvas pixels across ring wraps and mixed axes", async () => {
   const codec = createCodec();
   using images = new Image();

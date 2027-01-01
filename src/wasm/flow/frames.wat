@@ -126,9 +126,34 @@
       (i32.const 0) (i32.const 0) (i32.const 0))
     (global.set $flowState (i32.const 11)))
 
+  ;; Small canvases may use Lanczos. Keep the full area grid for large stills.
+  (func $gifSimpleRows (param $w i32) (param $h i32) (result i32)
+    (i32.and (i32.eq (call $rasterClass (local.get $w) (local.get $h)) (i32.const 1))
+      (call $simpleScale)))
+
+  (func $gifRowsOpen (result i32)
+    (if (i32.eqz (global.get $flowFormat)) (then (return (i32.const 0))))
+    (if (i32.eqz (call $gifSingleScreen)) (then (return (i32.const 0))))
+    (if (i32.eqz (call $gifSimpleRows (global.get $grW) (global.get $grH))) (then (return (i32.const 0))))
+    (global.set $flowW (global.get $grW))
+    (global.set $flowH (global.get $grH))
+    (global.set $flowReduce (i32.const 0))
+    (call $flowGridOpen (i32.const 1) (i32.const 0))
+    (global.get $flowGrid))
+
   (func $flowGif
     (local $n i32) (local $op i32) (local $a i32) (local $b i32) (local $c i32)
     (local $p i32)
+    ;; Yield after each painted span so a streaming encoder can drain it.
+    (if (global.get $flowGrid) (then
+      (call $api_frameBlit) (local.set $n) drop (local.set $p) (local.set $op)
+      (if (i32.eqz (local.get $op)) (then (call $flowDecoded) (return)))
+      (if (i32.eq (local.get $op) (i32.const 1)) (then
+        ;; Transparent pixels in the only frame have no previous contents.
+        (memory.fill (local.get $p) (i32.const 0) (local.get $n)) (return)))
+      (if (i32.ne (local.get $op) (i32.const 2)) (then (call $flowFail (i32.const 1)) unreachable))
+      (call $flowStrip (local.get $p) (local.get $n))
+      (return)))
     (if (global.get $flowRecord)
       (then
         (call $api_decoderTake (global.get $flowRecord) (global.get $flowAt)) drop
@@ -178,6 +203,7 @@
         (return)))
     (if (i32.eq (local.get $op) (i32.const 6))
       (then
+        (if (call $gifRowsOpen) (then (return)))
         (global.set $flowCanvas (call $flowSolid (local.get $a) (local.get $b)))
         (global.set $flowBytes (local.get $a))
         (return)))
@@ -433,8 +459,14 @@
       (loop $pass
         (if (i32.ge_u (global.get $gwPos) (global.get $gwLength)) (then (return (i32.const 0))))
         (local.set $n (call $minU (i32.const 131072) (i32.sub (global.get $gwLength) (global.get $gwPos))))
-        (memory.copy 0 $pool (call $fromPool (global.get $gifPixels) (i32.add (global.get $flowData) (global.get $gwPos)) (local.get $n) (call $mainLimit)))
-        (local.set $n (call $outPublish (call $gifPush (local.get $n))))
+        (if (i32.eq (global.get $outputKind) (i32.const 4))
+          (then
+            (local.set $n (call $gifPackWrite (i32.add (global.get $flowData)
+              (i32.shr_u (global.get $gwPos) (i32.const 1))) (local.get $n))))
+          (else
+            (memory.copy 0 $pool (call $fromPool (global.get $gifPixels) (i32.add (global.get $flowData) (global.get $gwPos)) (local.get $n) (call $mainLimit)))
+            (local.set $n (call $gifPush (local.get $n)))))
+        (local.set $n (call $outPublish (local.get $n)))
         (br_if $pass (i32.eqz (local.get $n)))))
     (global.set $flowRewind (global.get $flowTop))
     (call $flowBorrow (local.get $n))

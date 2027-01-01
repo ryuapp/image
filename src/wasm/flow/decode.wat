@@ -21,8 +21,12 @@
   ;; with the automatic crop in pass 3.
   (global $zoomPass (mut i32) (i32.const 0))
   (global $zoomPreview (mut i32) (i32.const 0))
-  (global $zoomUnread (mut i32) (i32.const 0))
-  (global $zoomToken (mut i32) (i32.const 0))
+  (global $jpegUnread (mut i32) (i32.const 0))
+  (global $jpegReplayToken (mut i32) (i32.const 0))
+
+  ;; Large VP8L output needs its byte count before the RIFF header.
+  ;; Pass 1 measures it, pass 2 streams the partitions from the saved JPEG.
+  (global $losslessPass (mut i32) (i32.const 0))
 
   (func $zoomWindowed (result i32)
     (i32.or (i32.eq (global.get $zoomPass) (i32.const 1)) (i32.eq (global.get $zoomPass) (i32.const 2))))
@@ -36,19 +40,17 @@
     ;; Trim, rotation and flip precede face detection on the ordinary path.
     (if (i32.or (i32.load16_u $pool offset=8 (local.get $p))
         (i32.load8_u $pool offset=13 (local.get $p))) (then (return)))
-    (global.set $zoomToken (global.get $flowToken))
     (global.set $zoomPreview (i32.const 0))
-    (global.set $zoomUnread (i32.const 0))
     (global.set $zoomPass (i32.const 1)))
 
   ;; The ring may compact between calls. Only append the new suffix.
-  (func $zoomKeep (param $used i32)
+  (func $jpegKeepInput (param $used i32)
     (local $p i32) (local $n i32)
-    (local.set $n (i32.sub (local.get $used) (global.get $zoomUnread)))
+    (local.set $n (i32.sub (local.get $used) (global.get $jpegUnread)))
     (if (i32.eqz (local.get $n)) (then (return)))
     (local.set $p (call $poolAlloc (local.get $n)))
     (memory.copy $pool $io (call $intoPool (local.get $p)
-      (i32.add (call $inputHead) (global.get $zoomUnread)) (local.get $n) (call $ioLimit)))
+      (i32.add (call $inputHead) (global.get $jpegUnread)) (local.get $n) (call $ioLimit)))
     (call $flowListAdd (global.get $flowPrefix) (local.get $p) (local.get $n)))
 
   (func $zoomStrip (param $src i32) (param $offset i32) (param $bytes i32)
@@ -156,9 +158,12 @@
         (global.set $cropGuide (i32.const 0))))
     ;; The row sampler uses the complete profile assembled in pass one.
     (if (i32.eqz (call $zoomAutoRows)) (then (call $metaReset)))
+    (call $jpegReplayInput))
+
+  (func $jpegReplayInput
     (call $api_inputOpen (i32.const 0))
     (global.set $flowReplay (i32.load $pool (global.get $flowPrefix)))
-    (global.set $flowToken (global.get $zoomToken))
+    (global.set $flowToken (global.get $jpegReplayToken))
     (global.set $flowRemaining (i32.const 0))
     (global.set $flowState (i32.const 6)))
 
@@ -173,9 +178,10 @@
     (local.set $step (global.get $jrStep))
     (local.set $row (global.get $jbRow))
     (local.set $band (global.get $jbState))
-    (if (i32.eq (global.get $zoomPass) (i32.const 1)) (then (call $zoomKeep (local.get $used))))
+    (if (i32.or (i32.eq (global.get $zoomPass) (i32.const 1)) (i32.eq (global.get $losslessPass) (i32.const 1)))
+      (then (call $jpegKeepInput (local.get $used))))
     (call $jpegStep (global.get $flowRemaining)) (local.set $len) (local.set $m) (local.set $n) (local.set $op)
-    (global.set $zoomUnread (global.get $inUsed))
+    (global.set $jpegUnread (global.get $inUsed))
     (if (i32.eq (local.get $op) (i32.const 8))
       (then
         (call $flowCharge (local.get $n))
@@ -317,8 +323,15 @@
           (local.set $w (i32.const 0)) (local.set $h (i32.const 0))))
         (if (call $needsOrientation (global.get $flowOrientation)) (then (global.set $zoomPass (i32.const 0))))
         (if (i32.eqz (call $zoomAutoRows)) (then
-          (call $flowGridOpen (i32.const 0))
+          (call $flowGridOpen (i32.const 0) (local.get $shift))
           (if (i32.ne (global.get $flowRows) (i32.const 1)) (then (global.set $zoomPass (i32.const 0))))))
+        (if (i32.eq (global.get $losslessPass) (i32.const 1)) (then
+          ;; Replaying a much larger source can cost more than the partitions.
+          ;; Keep the single pass for small outputs and reductions below 1/4 area.
+          (if (i32.or (i32.or (i32.eqz (global.get $flowGrid))
+                (i32.lt_u (global.get $flowLength) (i32.mul (local.get $m) (local.get $len))))
+                (i32.eqz (call $largeRaster (global.get $flowWidth) (global.get $flowHeight))))
+            (then (global.set $losslessPass (i32.const 0))))))
         ;; Group encoders retain their own rows independently of the decoder.
         (if (global.get $flowGrid) (then
           (if (i32.or (i32.eq (global.get $outputKind) (i32.const 2))
@@ -467,7 +480,7 @@
         (if (local.get $offset)
           (then
             (local.set $hdr (call $metaPlan (i32.const 0) (i32.const 0)))))
-        (call $flowGridOpen (local.get $ptr))
+        (call $flowGridOpen (local.get $ptr) (i32.const 0))
         (call $api_pngBind (i32.lt_u (i32.sub (global.get $flowRows) (i32.const 1)) (i32.const 2)) (i32.const 0) (global.get $flowLength)
             (f32.demote_f64 (local.get $hdr))) (global.set $flowMapped) (local.set $scratch) (local.set $n) drop (local.set $dest)
         (if (i32.eqz (i32.ge_s (local.get $dest) (i32.const 0)))
@@ -614,7 +627,7 @@
           (then
             ;; A separate ALPH chunk opens the sink before VP8. A bare VP8
             ;; plane is opaque. VP8L can carry alpha inside its payload.
-            (call $flowGridOpen (i32.ne (local.get $action) (i32.const 6)))))
+            (call $flowGridOpen (i32.ne (local.get $action) (i32.const 6)) (i32.const 0))))
         (if (i32.eqz (i32.or (global.get $flowAlpha) (global.get $flowRows)))
           (then
             (call $previewStart)))
