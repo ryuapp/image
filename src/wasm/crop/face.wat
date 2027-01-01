@@ -29,20 +29,21 @@
       (local.get $src)) (i32.shl (local.get $width) (i32.const 1))))
 
   (func $faceInput (param $pixels i32) (param $w i32) (param $h i32)
-    (param $width i32) (param $height i32) (param $pitch i32) (param $rows i32)
+    (param $width i32) (param $height i32) (param $pitch i32) (param $rows i32) (param $map i32)
     (local $x i32) (local $y i32) (local $row i32) (local $src i32)
     (local $dst i32) (local $p i32) (local $lum i32)
-    (local $base i32) (local $bytes i32) (local $tile i32)
+    (local $base i32) (local $bytes i32) (local $tile i32) (local $limit i32)
     (if (i32.gt_u (local.get $w) (i32.const 0x3fffffff)) (then unreachable))
     (if (i32.lt_u (local.get $pitch) (i32.const 4)) (then unreachable))
     (if (i32.gt_u (local.get $pitch) (i32.const 1024)) (then unreachable))
     (if (i32.and (local.get $pitch) (i32.const 3)) (then unreachable))
     (local.set $bytes (i32.shl (local.get $w) (i32.const 2)))
+    (local.set $limit (i32.shl (select (memory.size $pool) (memory.size) (global.get $faceGuide)) (i32.const 16)))
     (loop $rows
       (local.set $row (i32.mul (local.get $w) (call $faceIndex (local.get $y) (local.get $height) (local.get $h))))
       (local.set $row (call $addr (local.get $pixels) (local.get $row)))
-      (drop (call $scTensorEnd (i32.shl (memory.size) (i32.const 16)) (local.get $row) (local.get $bytes)))
-      (local.set $base (call $scPtr (i32.add (global.get $faceMaps)
+      (drop (call $scTensorEnd (local.get $limit) (local.get $row) (local.get $bytes)))
+      (local.set $base (call $scPtr (i32.add (local.get $map)
         (i32.add (i32.mul (i32.shr_u (local.get $y) (i32.const 2)) (i32.shl (local.get $pitch) (i32.const 4)))
           (i32.shl (i32.and (local.get $y) (i32.const 3)) (i32.const 4))))))
       (local.set $tile (local.get $base))
@@ -54,7 +55,9 @@
         (loop $cols
           (local.set $src (call $faceIndex (local.get $x) (local.get $width) (local.get $w)))
           (if (i32.ge_u (local.get $src) (local.get $w)) (then unreachable))
-          (local.set $p (i32.load (call $addr (local.get $row) (local.get $src))))
+          (local.set $p (call $addr (local.get $row) (local.get $src)))
+          (local.set $p (if (result i32) (global.get $faceGuide)
+            (then (i32.load $pool (local.get $p))) (else (i32.load (local.get $p)))))
           (local.set $lum (i32.sub (i32.add (i32.and (local.get $p) (i32.const 255))
             (i32.add (i32.and (i32.shr_u (local.get $p) (i32.const 7)) (i32.const 510))
               (i32.and (i32.shr_u (local.get $p) (i32.const 16)) (i32.const 255)))) (i32.const 512)))
@@ -66,7 +69,7 @@
         (br_if $tiles (i32.lt_u (local.get $x) (local.get $pitch))))
       (br_if $rows (i32.lt_u (local.tee $y (i32.add (local.get $y) (i32.const 1))) (local.get $rows)))))
 
-  ;; Pool each 2x2 neighbourhood into the second feature map. The first
+  ;; Pool each 2x2 neighbourhood into the destination map. The first
   ;; reduction has 16 channels, the second 32. An odd edge repeats its
   ;; final cell, so both layouts share the same row and channel walk.
   (func $facePool (param $limit i32) (param $tmp i32) (param $cols i32) (param $rows i32) (param $cell i32)
@@ -224,8 +227,8 @@
       (local.set $w (global.get $faceGuideW)) (local.set $h (global.get $faceGuideH))))
     (local.set $long (call $maxU (local.get $w) (local.get $h)))
     (local.set $edge (call $maxU (i32.const 96) (call $minU (i32.const 1024) (local.get $long))))
-    ;; Two alternating feature maps of at most 4 MiB each. Only the
-    ;; stream path needs an additional copy of the bounded RGBA guide.
+    ;; The first map spans four 16-channel cells per 8x8 tile. After
+    ;; pooling, two 32-channel maps fit in the same space.
     (local.set $width (call $faceScale (local.get $w) (local.get $edge) (local.get $long)))
     (local.set $height (call $faceScale (local.get $h) (local.get $edge) (local.get $long)))
     (local.set $bytes (i32.shl (i32.mul (call $ceilDiv (local.get $width) (i32.const 8))
@@ -233,17 +236,14 @@
     ;; Bound the map offsets before forming the end pointer. The fixed
     ;; prefix then fits whenever the addition to the base does not wrap.
     (if (i32.gt_u (local.get $bytes) (i32.const 4194304)) (then unreachable))
-    (local.set $tmp (i32.add (global.get $faceMaps) (local.get $bytes)))
-    (local.set $end (call $scPtr (i32.add (local.get $tmp) (local.get $bytes))))
+    (local.set $tmp (i32.add (global.get $faceMaps) (i32.shr_u (local.get $bytes) (i32.const 1))))
+    ;; Leave two 16-channel rows for the sliding convolution. This also
+    ;; covers the extra coarse cells when the last row or column is odd.
+    (local.set $end (call $scPtr (i32.add (i32.add (global.get $faceMaps) (local.get $bytes))
+      (i32.shl (call $ceilDiv (local.get $width) (i32.const 8)) (i32.const 8)))))
     (if (i32.lt_u (local.get $end) (global.get $scBase)) (then unreachable))
-    (call $mmReserve (local.get $end)
-      (if (result i32) (global.get $faceGuide) (then (call $faceGuideBytes)) (else (i32.const 0))))
-    (local.set $pixels (global.get $input))
-    (if (global.get $faceGuide) (then
-      (local.set $pixels (local.get $end))
-      (drop (call $scTensorEnd (i32.shl (memory.size $pool) (i32.const 16))
-        (global.get $faceGuide) (call $faceGuideBytes)))
-      (memory.copy 0 $pool (local.get $pixels) (global.get $faceGuide) (call $faceGuideBytes))))
+    (call $mmReserve (local.get $end) (i32.const 0))
+    (local.set $pixels (select (global.get $faceGuide) (global.get $input) (global.get $faceGuide)))
     (memory.init $faceWeights (i32.add (global.get $scBase) (global.get $facePackedModel)) (i32.const 0) (i32.const 36756))
     ;; Expanded kernels end at 144000. The two output projections use 660
     ;; bytes, followed by aligned candidate storage and then the feature maps.
@@ -281,12 +281,17 @@
     (local.set $cols (call $ceilDiv (local.get $width) (i32.const 8)))
     (local.set $rows (call $ceilDiv (local.get $height) (i32.const 8)))
     (local.set $count (i32.mul (local.get $cols) (local.get $rows)))
+    ;; The pointwise layer reads a complete cell before writing it. The
+    ;; 3x3 layer writes row y over input row y-2, outside its neighbourhood.
+    (local.set $p (i32.add (global.get $faceMaps) (i32.shl (local.get $cols) (i32.const 8))))
     (call $faceInput (local.get $pixels) (local.get $w) (local.get $h)
-      (local.get $width) (local.get $height) (i32.shl (local.get $cols) (i32.const 3)) (i32.shl (local.get $rows) (i32.const 3)))
-    (call $scConv16 (local.get $limit) (global.get $faceMaps) (local.get $tmp) (global.get $faceKernel1) (global.get $faceBias1) (i32.shl (local.get $cols) (i32.const 1)) (i32.shl (local.get $rows) (i32.const 1)) (i32.const 64) (i32.const 0) (i32.const 0))
-    (call $scConv16 (local.get $limit) (local.get $tmp) (global.get $faceMaps) (global.get $faceKernel2) (global.get $faceBias2) (i32.shl (local.get $cols) (i32.const 1)) (i32.shl (local.get $rows) (i32.const 1)) (i32.const 64) (i32.const 1) (i32.const 0))
-    (call $facePool (local.get $limit) (local.get $tmp)
+      (local.get $width) (local.get $height) (i32.shl (local.get $cols) (i32.const 3))
+      (i32.shl (local.get $rows) (i32.const 3)) (local.get $p))
+    (call $scConv16 (local.get $limit) (local.get $p) (local.get $p) (global.get $faceKernel1) (global.get $faceBias1) (i32.shl (local.get $cols) (i32.const 1)) (i32.shl (local.get $rows) (i32.const 1)) (i32.const 64) (i32.const 0) (i32.const 0))
+    (call $scConv16 (local.get $limit) (local.get $p) (global.get $faceMaps) (global.get $faceKernel2) (global.get $faceBias2) (i32.shl (local.get $cols) (i32.const 1)) (i32.shl (local.get $rows) (i32.const 1)) (i32.const 64) (i32.const 1) (i32.const 0))
+    (call $facePool (local.get $limit) (global.get $faceMaps)
       (i32.shl (local.get $cols) (i32.const 1)) (i32.shl (local.get $rows) (i32.const 1)) (i32.const 64))
+    (memory.copy (call $scPtr (local.get $tmp)) (call $scPtr (global.get $faceMaps)) (i32.shl (local.get $count) (i32.const 6)))
     (call $scConv32 (local.get $limit) (local.get $tmp) (global.get $faceMaps) (global.get $faceKernel3) (global.get $faceBias3) (local.get $cols) (local.get $rows) (i32.const 64) (i32.const 1) (i32.const 0))
     (call $scConv32 (local.get $limit) (global.get $faceMaps) (local.get $tmp) (global.get $faceKernel4) (global.get $faceBias4) (local.get $cols) (local.get $rows) (i32.const 128) (i32.const 1) (i32.const 0))
     (call $scConv32 (local.get $limit) (local.get $tmp) (global.get $faceMaps) (global.get $faceKernel5) (global.get $faceBias5) (local.get $cols) (local.get $rows) (i32.const 128) (i32.const 1) (i32.const 0))

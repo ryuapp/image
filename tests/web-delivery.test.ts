@@ -602,6 +602,88 @@ test("face zoom frames the group before resize and works in Worker queries", asy
   await expect(resize(48, 48, data, { zoom: 0.4 })).rejects.toBeInstanceOf(TypeError);
 });
 
+test("banded JPEG face zoom matches a full canvas before and after inspection", async () => {
+  using images = new Image();
+  const width = 2305;
+  const height = 1821;
+  const portrait = portraitPixels(false, 12);
+  const data = new Uint8Array(width * height * 4);
+  const pixels = new Uint32Array(data.buffer);
+  const source = new Uint32Array(portrait.buffer);
+  pixels.fill(source[0]);
+  const scale = 9;
+  for (let y = 0; y < 48 * scale; y++) {
+    for (let x = 0; x < 48 * scale; x++) {
+      const index = Math.floor(y / scale) * 48 + Math.floor(x / scale);
+      pixels[(y + 717) * width + 1503 + x] = source[index];
+    }
+  }
+  const input = fixture({ width, height, data }, { format: "jpeg", quality: 95 });
+  const options = { width: 512, height: 640, fit: "crop", gravity: "face" } as const;
+  const compare = async (bytes: Bytes, zoom: number, inspect: boolean) => {
+    // An identity step forces full resolution before face detection.
+    const expected = await readPixels(
+      await images
+        .input(byteStream(bytes))
+        .transform({})
+        .transform({ ...options, zoom })
+        .output({ format: "png" }),
+    );
+    let offset = 0;
+    const pipe = images.input(
+      new ReadableStream<Bytes>({
+        pull(controller) {
+          if (offset >= bytes.length) return controller.close();
+          controller.enqueue(bytes.subarray(offset, offset + 997));
+          offset += 997;
+        },
+      }),
+    );
+    if (inspect) assert.strictEqual((await pipe.info()).width, width);
+    const actual = await readPixels(
+      await pipe.transform({ ...options, zoom }).output({ format: "png" }),
+    );
+    assert.deepEqual(actual, expected);
+    return actual.width;
+  };
+  assert.ok((await compare(input, 1, false)) < options.width);
+  assert.strictEqual(await compare(input, 0.15, true), options.width);
+  const scene = fixture(
+    { width, height, data: subject(width, height, 0.8, 0.5) },
+    { format: "jpeg" },
+  );
+  assert.strictEqual(await compare(scene, 1, false), options.width);
+});
+
+test("portrait JPEG face misses preserve the vertical auto window at both scales", async () => {
+  using images = new Image();
+  const width = 1821;
+  const height = 2305;
+  const input = fixture(
+    { width, height, data: subject(width, height, 0.5, 0.8) },
+    { format: "jpeg" },
+  );
+  // The smaller scaled image fits alongside the face guide. The larger
+  // one needs a replay that samples only the selected window.
+  for (const target of [641, 1301]) {
+    const options = {
+      width: target,
+      height: 281,
+      fit: "cover",
+      gravity: "face",
+      zoom: 0.35,
+    } as const;
+    const crop = async (resident: boolean) => {
+      const pipe = images.input(byteStream(input));
+      const body = await (resident ? pipe.transform({}) : pipe)
+        .transform(options)
+        .output({ format: "png" });
+      return new Response(body).bytes();
+    };
+    assert.deepEqual(await crop(false), await crop(true));
+  }
+});
+
 test("face crops keep the aspect ratio across the 1024px inference limit", async () => {
   const portrait = portraitPixels(false, 12);
   for (const [width, height, scale] of [
@@ -635,6 +717,31 @@ test("face crops keep the aspect ratio across the 1024px inference limit", async
       }
     }
     assert.ok(total > 0 && Math.abs(sum / total - 64) < 5, width + "x" + height);
+  }
+});
+
+test("JPEG auto and face crops keep the subject for integer and filtered windows", async () => {
+  using images = new Image();
+  const width = 768;
+  const height = 512;
+  const input = fixture(
+    { width, height, data: subject(width, height, 0.8, 0.5) },
+    { format: "jpeg" },
+  );
+  // The half-size JPEG is 384 x 256. The first window only copies rows,
+  // while the second needs Lanczos taps from the same source.
+  for (const h of [256, 199]) {
+    const crop = async (gravity: "auto" | "face") =>
+      readPixels(
+        await images
+          .input(byteStream(input))
+          .transform({ width: 160, height: h, fit: "crop", gravity })
+          .output({ format: "png" }),
+      );
+    const auto = await crop("auto");
+    assert.deepEqual(await crop("face"), auto);
+    const center = (Math.floor(h / 2) * 160 + 80) * 4;
+    assert.ok(auto.data[center] - auto.data[center + 1] > 150);
   }
 });
 

@@ -78,6 +78,7 @@
   (import "jpeg" "__link_jrStep" (global $jrStep (mut i32)))
   (import "jpeg" "__link_jbRow" (global $jbRow (mut i32)))
   (import "jpeg" "__link_jbTiles" (global $jbTiles (mut i32)))
+  (import "jpeg" "__link_jpegCropRows" (func $jpegCropRows (param i32 i32)))
   (import "jpeg" "__link_jbWindowRows" (global $jbWindowRows (mut i32)))
   (import "jpeg" "__link_jbState" (global $jbState (mut i32)))
   (import "jpeg" "__link_jpegStep" (func $jpegStep (param i32) (result i32 i32 i32 i32)))

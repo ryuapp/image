@@ -175,8 +175,12 @@
     ;; sample have already been delivered. Area filtering uses the full span.
     (if (i32.and (i32.eq (local.get $w) (local.get $ow)) (i32.eq (local.get $h) (local.get $oh)))
       (then
-        (local.set $skip (i32.sub (local.get $first) (local.get $y)))
-        (local.set $n (i32.sub (local.get $last) (local.get $y)))))
+        (local.set $last (call $minU (local.get $last) (global.get $jbLimit)))
+        (if (i32.le_u (local.get $last) (local.get $first))
+          (then (local.set $n (i32.const 0)))
+          (else
+            (local.set $skip (i32.sub (local.get $first) (local.get $y)))
+            (local.set $n (i32.sub (local.get $last) (local.get $y)))))))
     (call $jpegBandRender (local.get $raster) (local.get $w) (local.get $n)
       (local.get $origin) (local.get $end) (local.get $shift) (local.get $adobe) (local.get $skip))
     (if (i32.le_u (local.get $last) (local.get $first))

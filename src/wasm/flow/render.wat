@@ -182,8 +182,6 @@
   ;; Zoom is slot 39. Project the normalized group bounds onto the oriented
   ;; source. Fit a requested crop ratio around the group before clamping.
   (func $flowFaceWindow (param $p i32) (param $zoom f64) (result i32)
-    (local $w f64) (local $h f64) (local $tw f64) (local $th f64)
-    (local $cw f64) (local $ch f64) (local $scale f64)
     (local $pw i32) (local $ph i32) (local $x i32) (local $y i32) (local $row i32) (local $dst i32)
     (local $sx i32) (local $pitch i32)
     (local.set $pw (global.get $flowW)) (local.set $ph (global.get $flowH))
@@ -214,7 +212,13 @@
             (br_if $cols (i32.lt_u (local.tee $x (i32.add (local.get $x) (i32.const 1))) (local.get $pw))))
           (local.set $dst (i32.add (local.get $dst) (local.get $pitch)))
           (br_if $rows (i32.lt_u (local.tee $y (i32.add (local.get $y) (i32.const 1))) (local.get $ph))))))
-    (global.set $scBase (i32.add (global.get $input) (call $rxBytes (local.get $pw) (local.get $ph))))
+    (call $flowFaceBounds (local.get $p) (local.get $zoom) (local.get $pw) (local.get $ph)))
+
+  (func $flowFaceBounds (param $p i32) (param $zoom f64) (param $pw i32) (param $ph i32) (result i32)
+    (local $w f64) (local $h f64) (local $tw f64) (local $th f64)
+    (local $cw f64) (local $ch f64) (local $scale f64)
+    (global.set $scBase (i32.add (global.get $input)
+      (select (i32.const 0) (call $rxBytes (local.get $pw) (local.get $ph)) (global.get $faceGuide))))
     (call $facePredict (local.get $pw) (local.get $ph))
     (if (f32.le (global.get $faceScore) (global.get $faceThreshold)) (then (return (i32.const 0))))
     (local.set $w (f64.convert_i32_u (global.get $flowW)))
@@ -255,6 +259,10 @@
     (local $zoom f64) (local $remaining i32) (local $smart i32)
     (call $flowSetup0 (local.get $p)) drop drop
     (local.set $smart (i32.load8_u $pool offset=11 (local.get $p)))
+    (if (global.get $zoomPass) (then
+      ;; A replay already resolved the face window or the auto fallback.
+      (local.set $smart (i32.and (i32.eq (global.get $zoomPass) (i32.const 3)) (i32.eqz (call $zoomAutoRows))))
+      (global.set $zoomPass (i32.const 0))))
     (global.set $scFace (i32.eq (local.get $smart) (i32.const 2)))
     (if (global.get $scFace) (then
       (local.set $zoom (f64.load $pool offset=72 (local.get $p)))

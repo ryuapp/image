@@ -118,7 +118,11 @@
       (i32.store offset=12 (local.get $c) (i32.sub (local.get $y)
         (i32.mul (local.get $origin) (i32.load offset=8 (local.get $d)))))
       (br_if $planes (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (global.get $jfCount))))
-    (if (global.get $cropGuide) (then (call $jpegGuideRows (local.get $origin) (local.get $end))))
+    ;; Even a skipped band must preserve the coefficients for the next halo.
+    (if (i32.eqz (local.get $h)) (then (return)))
+    ;; Full-resolution zoom samples the rendered RGB rows directly.
+    (if (local.get $shift) (then
+      (if (global.get $cropGuide) (then (call $jpegGuideRows (local.get $origin) (local.get $end))))))
     (local.set $mode (call $jfPixelRows (local.get $shift) (local.get $adobe) (local.get $skip) (local.get $h)))
     (if (global.get $jbTiles) (then
       (call $jRenderTiles (local.get $dst) (local.get $w) (local.get $h)
@@ -158,6 +162,12 @@
   (global $jbRow (mut i32) (i32.const 0))
   (global $jbEnd (mut i32) (i32.const 0))
   (global $jbFirst (mut i32) (i32.const 0))
+  (global $jbLimit (mut i32) (i32.const 0))
+
+  (func $jpegCropRows (param $y i32) (param $height i32)
+    (global.set $jbFirst (local.get $y))
+    (global.set $jbLimit (i32.add (local.get $y) (local.get $height))))
+
   ;; Keep scan cursors as indices. The first 184 bytes of each record
   ;; hold the decoder checkpoint, followed by two 32-bit stream positions.
   ;; A parallel byte array identifies the version of the Huffman tables.
@@ -178,6 +188,7 @@
     (global.set $jbOW (local.get $ow)) (global.set $jbOH (local.get $oh))
     (global.set $jbShift (local.get $shift))
     (global.set $jbRow (i32.const 0)) (global.set $jbFirst (i32.const 0))
+    (global.set $jbLimit (local.get $oh))
     (global.set $jbStop (i32.const 0))
     (call $jpegWindow (local.get $w) (local.get $h) (local.get $ow) (local.get $oh) (local.get $shift))
     (global.set $jbTail) (global.set $jbScaled) (global.set $jbRaster)

@@ -12,11 +12,17 @@
 
   ;; A reduced canvas already has the final scale. The CNN chooses an
   ;; integer window, so no interpolation remains after its decision.
-  (func $canvasWindow (param $w i32) (param $ow i32) (param $oh i32) (param $ox i32) (param $oy i32)
+  (func $canvasWindow (param $source i32) (param $w i32) (param $ow i32) (param $oh i32) (param $ox i32) (param $oy i32)
+    (local $offset i32)
     ;; cropOffsets measures the origin in half-pixel units.
-    (call $blit (global.get $input)
-      (i32.add (global.get $input) (i32.shl
-        (i32.add (i32.mul (local.get $oy) (local.get $w)) (local.get $ox)) (i32.const 1)))
+    (local.set $offset (i32.shl (i32.add (i32.mul (local.get $oy) (local.get $w)) (local.get $ox)) (i32.const 1)))
+    (if (local.get $source) (then
+      (call $prepare (call $rxBytes (local.get $ow) (local.get $oh)))
+      (call $planeCopy (i32.add (local.get $source) (local.get $offset)) (call $rgbaRowBytes (local.get $w))
+        (call $rgbaRowBytes (local.get $ow)) (local.get $oh) (global.get $input) (call $rgbaRowBytes (local.get $ow))
+        (i32.const 0) (i32.const 1))
+      (return)))
+    (call $blit (global.get $input) (i32.add (global.get $input) (local.get $offset))
       (local.get $ow) (local.get $oh) (call $rgbaRowBytes (local.get $ow)) (call $rgbaRowBytes (local.get $w))))
 
   ;; Padding and borders can consume a noncanonical source directly. Use
@@ -73,12 +79,18 @@
         (local.set $oh (select (local.get $th) (local.get $h) (i32.eq (local.get $fit) (i32.const 7))))
         (br_if $host (call $largeRaster (local.get $ow) (local.get $oh)))))
       (br_if $host (call $largeRaster (local.get $w) (local.get $h)))
-      ;; Lanczos reads only its tap window. A pool-backed source already
-      ;; has stable storage unless the crop model must sample it first.
+      ;; When the models have their own guides, Lanczos and integer crops
+      ;; can read the pool directly without uploading a second canvas.
       (local.set $source (i32.const 0))
       (if (i32.and (i32.eqz (local.get $p)) (i32.eq (local.get $op) (i32.const 3)))
-        (then (if (i32.and (i32.ne (local.get $useLanczos) (i32.const 0)) (i32.eqz (local.get $smart)))
-          (then (local.set $source (global.get $flowData))))))
+        (then
+          (block $upload
+            (if (local.get $smart) (then
+              (br_if $upload (i32.eqz (global.get $cropGuide)))
+              (br_if $upload (i32.and (global.get $scFace) (i32.eqz (global.get $faceGuide))))))
+            (if (i32.or (local.get $useLanczos) (i32.and (local.get $smart)
+                (i32.and (i32.eq (local.get $w) (local.get $sw)) (i32.eq (local.get $h) (local.get $sh)))))
+              (then (local.set $source (global.get $flowData)))))))
       (if (i32.eqz (i32.or (local.get $p) (local.get $source))) (then
         (global.set $pipeTodo (i32.or (global.get $pipeTodo)
           (i32.shl (i32.const 1) (i32.sub (local.get $op) (i32.const 1)))))
@@ -104,13 +116,15 @@
         (br $next)))
       (if (i32.eq (local.get $op) (i32.const 3))
         (then
-          (call $cropOffsets (local.get $w) (local.get $h) (local.get $sw) (local.get $sh)
+          ;; The model's scratch follows the resident pixels, if any.
+          (call $cropOffsets (select (i32.const 48) (local.get $w) (local.get $source))
+            (select (i32.const 48) (local.get $h) (local.get $source)) (local.get $sw) (local.get $sh)
             (local.get $ow) (local.get $oh) (local.get $ox) (local.get $oy) (local.get $smart) (local.get $align))
           (local.set $oy) (local.set $ox)
           (if (i32.and (local.get $smart) (i32.and (i32.eq (local.get $w) (local.get $sw))
                 (i32.eq (local.get $h) (local.get $sh))))
             (then
-              (call $canvasWindow (local.get $w) (local.get $ow) (local.get $oh) (local.get $ox) (local.get $oy))
+              (call $canvasWindow (local.get $source) (local.get $w) (local.get $ow) (local.get $oh) (local.get $ox) (local.get $oy))
               (local.set $p (global.get $input)))
             (else
               (call $resizeStorage (local.get $bytes)

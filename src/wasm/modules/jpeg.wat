@@ -96,6 +96,7 @@
   (export "__link_jrStep" (global $jrStep))
   (export "__link_jbRow" (global $jbRow))
   (export "__link_jbTiles" (global $jbTiles))
+  (export "__link_jpegCropRows" (func $jpegCropRows))
   (export "__link_jbWindowRows" (global $jbWindowRows))
   (export "__link_jbState" (global $jbState))
   (export "__link_jpegStep" (func $jpegStep))

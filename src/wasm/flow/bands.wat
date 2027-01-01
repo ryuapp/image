@@ -9,12 +9,15 @@
   (global $flowOutputRows (mut i32) (i32.const 0))
   (global $flowFinalBand (mut i32) (i32.const 0))
   (func $openPreview (param $w i32) (param $h i32)
+    (call $previewAt (local.get $w) (local.get $h) (call $poolAlloc (call $rxBytes (local.get $w) (local.get $h)))))
+
+  (func $previewAt (param $w i32) (param $h i32) (param $data i32)
     (global.set $flowSW (global.get $flowW))
     (global.set $flowSH (global.get $flowH))
     (global.set $flowWidth (local.get $w))
     (global.set $flowHeight (local.get $h))
     (global.set $flowLength (call $rxBytes (local.get $w) (local.get $h)))
-    (global.set $flowData (call $poolAlloc (global.get $flowLength)))
+    (global.set $flowData (local.get $data))
     (global.set $flowRows (i32.const 2)))
 
   (func $finishPreview
@@ -50,6 +53,8 @@
         (if (call $flowCheck (global.get $flowW) (global.get $flowH) (i32.const 2))
           (then
             (global.set $flowRows (i32.const 1))
+            ;; A face zoom supplies its own guide or cropped canvas.
+            (if (call $zoomWindowed) (then (return)))
             (global.set $flowLength (call $flowPixels))
             (global.set $flowData (call $poolZero (global.get $flowLength)))))
         (return)))

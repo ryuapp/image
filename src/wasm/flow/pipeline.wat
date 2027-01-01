@@ -102,6 +102,7 @@
     (call $flowResetImage)
     (call $metaReset)
     (call $framesReset)
+    (global.set $zoomPass (i32.const 0))
     (global.set $flowEOF (i32.const 0))
     (global.set $flowRemaining (i32.const 0))
     (global.set $flowEnd (i32.const 0))
@@ -144,6 +145,7 @@
       (then (global.set $flowReduce (i32.const 0))))
     (if (i32.eq (global.get $flowKind) (i32.const 1))
       (then
+        (if (i32.eqz (global.get $flowReplay)) (then (call $zoomOpen (local.get $p))))
         ;; Keep the checkpoint length bound to this reservation through
         ;; the upload and the reader's first access to the saved header.
         (if (local.tee $saved (global.get $flowSaved))
@@ -232,6 +234,9 @@
         (call $metaApply)
         (global.set $flowMeta (i32.const 0)))
       (else (call $cropCanvas)))
+    (if (i32.eq (global.get $zoomPass) (i32.const 1)) (then
+      (call $zoomResolve)
+      (return)))
     (local.set $action (call $routePending (global.get $flowGrid)))
     (if (i32.eqz (local.get $action)) (then
       (local.set $p (call $flowStepAt (global.get $routeIndex)))
